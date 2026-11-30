@@ -45,3 +45,45 @@ describe("markdown import", () => {
     expect(json).toContain('"type":"bold"');
   });
 });
+
+describe("tagged boxes in markdown", () => {
+  const els = markdownToElements(`# Chapter 1: Quiet doubt
+
+Intro.
+
+> [!EXERCISE] The mirror minute
+> Stand in front of a mirror for one minute.
+
+> [!key idea]
+> Confidence is built, not born.
+
+> [!CHECKLIST]
+> - Say no once
+> - Speak first in one meeting
+
+> [!QUOTE]
+> Courage is fear that has said its prayers.
+> — Dorothy Bernstein
+
+> [!SOMETHING]
+> stays a quote
+
+> Plain quote.
+`);
+  const nodes = (els[0].content.content ?? []) as { type: string; attrs?: Record<string, unknown>; content?: unknown[] }[];
+  const boxes = nodes.filter((n) => n.type === "box");
+  it("turns tagged quote blocks into the matching styled blocks", () => {
+    expect(boxes.map((b) => b.attrs?.variant)).toEqual(["exercise", "key_idea", "checklist", "epigraph_quote"]);
+    expect(boxes[0].attrs?.label).toBe("The mirror minute");
+    expect(JSON.stringify(boxes[0].content)).toContain("Stand in front of a mirror");
+    expect(JSON.stringify(boxes[0].content)).not.toContain("[!");
+    expect(JSON.stringify(boxes[2].content)).toContain("bulletList");
+  });
+  it("moves a quotation's closing source line into its label", () => {
+    expect(boxes[3].attrs?.label).toBe("— Dorothy Bernstein");
+    expect(JSON.stringify(boxes[3].content)).not.toContain("Bernstein");
+  });
+  it("leaves unknown tags and plain quotes as quotes", () => {
+    expect(nodes.filter((n) => n.type === "blockquote")).toHaveLength(2);
+  });
+});
