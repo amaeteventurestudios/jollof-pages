@@ -20,6 +20,13 @@ if [ "$(cat "$stamp" 2>/dev/null)" = "$target" ]; then
   exit 0
 fi
 
+# a commit whose build failed is retried at most once an hour, so a broken build can't loop all day
+failed="$APP_DIR/.deploy-failed"
+if [ -f "$failed" ] && [ "$(cut -d' ' -f1 "$failed")" = "$target" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$failed") )) -lt 3600 ]; then
+  exit 0
+fi
+trap 'echo "$target $(date +%s)" > "$failed"; docker image prune -f >/dev/null 2>&1 || true' ERR
+
 echo "Updating $branch to $(git log --oneline -1 "$target")."
 git pull -q --ff-only origin "$branch"
 
@@ -28,4 +35,5 @@ files=(-f docker-compose.yml)
 docker compose "${files[@]}" up -d --build
 docker image prune -f >/dev/null
 git rev-parse HEAD > "$stamp"
+rm -f "$failed"
 echo "Now running $(git log --oneline -1)."
