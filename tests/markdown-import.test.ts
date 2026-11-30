@@ -87,3 +87,32 @@ Intro.
     expect(nodes.filter((n) => n.type === "blockquote")).toHaveLength(2);
   });
 });
+
+describe("tagged box edge cases", () => {
+  const els = markdownToElements(`# One
+
+> [!EXERCISE] The **mirror** minute
+> Stand still.
+
+> [!QUOTE]
+> Faith is *trust* — even in the dark.
+
+> [!TIP]
+> Just the tip.
+`);
+  const boxes = ((els[0].content.content ?? []) as { type: string; attrs?: Record<string, unknown>; content?: unknown[] }[]).filter((n) => n.type === "box");
+  it("keeps formatted words in the heading", () => {
+    expect(boxes[0].attrs?.label).toBe("The mirror minute");
+    const body = JSON.stringify(boxes[0].content);
+    expect(body).toContain("Stand still.");
+    expect(body).not.toContain("mirror");
+  });
+  it("does not treat a dash inside a sentence as the source", () => {
+    expect(boxes[1].attrs?.label ?? null).toBeNull();
+    expect(JSON.stringify(boxes[1].content)).toContain("even in the dark");
+  });
+  it("a tag alone on its line gives no heading", () => {
+    expect(boxes[2].attrs?.label ?? null).toBeNull();
+    expect(JSON.stringify(boxes[2].content)).toContain("Just the tip.");
+  });
+});

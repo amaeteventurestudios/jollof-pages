@@ -71,17 +71,42 @@ function taggedBoxes(root: HTMLElement) {
     const m = (text.textContent ?? "").match(TAG);
     const variant = m && boxForTag(m[1]);
     if (!m || !variant) return;
-    text.textContent = (text.textContent ?? "").slice(m[0].length);
+    // the heading is the rest of the tag's line, bold and italic words included
+    let label = m[2];
+    if (!m[0].endsWith("\n") && m[2] !== undefined) {
+      text.textContent = "";
+      let next = text.nextSibling;
+      while (next) {
+        const t = next.textContent ?? "";
+        const nl = next.nodeType === 3 ? t.indexOf("\n") : -1;
+        if (next.nodeName === "BR") {
+          next.remove();
+          break;
+        }
+        if (nl >= 0) {
+          label += t.slice(0, nl);
+          next.textContent = t.slice(nl + 1);
+          break;
+        }
+        label += t;
+        const gone = next;
+        next = next.nextSibling;
+        gone.remove();
+      }
+    } else text.textContent = (text.textContent ?? "").slice(m[0].length);
+    label = label.trim();
     if (!first.textContent?.trim() && !first.querySelector("img,span[data-footnote]")) first.remove();
 
     const box = root.ownerDocument.createElement("div");
     box.setAttribute("data-box", "");
     box.setAttribute("data-variant", variant);
-    let label = m[2].trim();
     if (!label && BOXES.find((b) => b.id === variant)?.box?.labelAtEnd) {
       const last = Array.from(bq.children).at(-1);
       const tail = last?.lastChild;
-      const src = tail?.nodeType === 3 ? (tail.textContent ?? "").match(SOURCE) : null;
+      const found = tail?.nodeType === 3 ? (tail.textContent ?? "").match(SOURCE) : null;
+      // only a dash that starts its own line: not "*trust* — even in the dark"
+      const startsLine = !!found && (found[0].startsWith("\n") || tail === last?.firstChild || tail?.previousSibling?.nodeName === "BR");
+      const src = startsLine ? found : null;
       if (last && tail && src) {
         tail.textContent = (tail.textContent ?? "").slice(0, src.index).replace(/\s+$/, "");
         label = `\u2014 ${src[1]}`;
