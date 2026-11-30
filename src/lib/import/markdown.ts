@@ -83,6 +83,8 @@ function taggedBoxes(root: HTMLElement) {
           next.remove();
           break;
         }
+        // a footnote or picture on the tag line stays in the box, not lost in the heading
+        if (next.nodeType === 1 && ((next as Element).matches("img,span[data-footnote]") || (next as Element).querySelector("img,span[data-footnote]"))) break;
         if (nl >= 0) {
           label += t.slice(0, nl);
           next.textContent = t.slice(nl + 1);

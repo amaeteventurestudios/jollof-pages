@@ -116,3 +116,18 @@ describe("tagged box edge cases", () => {
     expect(JSON.stringify(boxes[2].content)).toContain("Just the tip.");
   });
 });
+
+describe("tagged box keeps footnotes on the heading line", () => {
+  const els = markdownToElements(`# One
+
+> [!TIP] As **Mandela** said[^1]
+> Keep going.
+
+[^1]: Long Walk to Freedom.
+`);
+  const box = ((els[0].content.content ?? []) as { type: string; attrs?: Record<string, unknown>; content?: unknown[] }[]).find((n) => n.type === "box");
+  it("leaves the footnote in the box", () => {
+    expect(box?.attrs?.label).toBe("As Mandela said");
+    expect(JSON.stringify(box?.content)).toContain("Long Walk to Freedom.");
+  });
+});
