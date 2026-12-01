@@ -5,7 +5,7 @@ import { Download, Loader2, RefreshCw, Sparkles, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
-import { DEFAULT_OPENROUTER_IMAGE_MODEL, LETTERING_MARK, OPENROUTER_IMAGE_MODELS, STYLES, buildCoverPrompt, type Quality, type StyleId, type Target } from "@/lib/cover-ai";
+import { DEFAULT_OPENROUTER_IMAGE_MODEL, LETTERING_MARK, OPENROUTER_IMAGE_MODELS, STYLES, buildCoverPrompt, isTypeLed, type Quality, type StyleId, type Target } from "@/lib/cover-ai";
 import { errorMessage, fileUrl, pb } from "@/lib/pb";
 import { cn } from "@/lib/utils";
 import { AiSuggest } from "../ai-suggest";
@@ -97,6 +97,7 @@ export function AiCoverPanel({ bookId, book, design, aspect, edgePercent, onUse 
   const custom = !OPENROUTER_IMAGE_MODELS.some((m) => m.id === model);
   const own = engine === "openrouter";
 
+  const typeLed = target === "front" && isTypeLed(style);
   const reference = matchCurrent ? (target === "front" ? design.imageUrl : design.backImageUrl || design.imageUrl) : "";
   const built = buildCoverPrompt({
     target,
@@ -285,9 +286,16 @@ export function AiCoverPanel({ bookId, book, design, aspect, edgePercent, onUse 
           <div className="grid gap-1">
             <span className="-my-1 flex items-center justify-between gap-2">
               <label htmlFor="ai-cover-idea" className="font-medium">
-                What should the picture show?
+                {typeLed ? "What should the cover look like?" : "What should the picture show?"}
               </label>
-              <AiSuggest kind="cover" bookId={bookId} context={() => ({ "Picture idea so far": idea, Style: STYLES.find((s) => s.id === style)?.label ?? "" })} onPick={setIdea} label="Ideas" />
+              <AiSuggest
+                kind="cover"
+                bookId={bookId}
+                options={{ style, target }}
+                context={() => ({ "Cover idea so far": idea, Style: STYLES.find((s) => s.id === style)?.label ?? "", Side: target === "front" ? "Front cover" : "Back cover" })}
+                onPick={setIdea}
+                label={`${STYLES.find((s) => s.id === style)?.label ?? ""} ideas`}
+              />
             </span>
             <textarea
               id="ai-cover-idea"
@@ -311,7 +319,8 @@ export function AiCoverPanel({ bookId, book, design, aspect, edgePercent, onUse 
             </label>
             {target === "front" && (
               <label className="flex items-center gap-2">
-                <input type="checkbox" checked={lettering} onChange={(e) => setLettering(e.target.checked)} /> Put the title and author on the picture
+                <input type="checkbox" checked={lettering || typeLed} disabled={typeLed} onChange={(e) => setLettering(e.target.checked)} /> Put the title and author on the picture
+                {typeLed && <span className="text-[12.5px] text-soft">(always on for {STYLES.find((s) => s.id === style)?.label.toLowerCase()}: the title is the design)</span>}
               </label>
             )}
             {(target === "front" ? design.imageUrl : design.backImageUrl || design.imageUrl) && (

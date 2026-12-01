@@ -102,15 +102,102 @@ export function nearestAspect(width: number, height: number): string {
   return ASPECTS.reduce((best, cur) => (Math.abs(cur[1] - r) < Math.abs(best[1] - r) ? cur : best))[0];
 }
 
+export interface CoverStyle {
+  id: string;
+  label: string;
+  /** how the picture prompt asks for this look */
+  text: string;
+  /** what the Ideas button asks for in this look */
+  ideas: string;
+  /** the title lettering is the design itself, so the picture always carries the words */
+  typeLed?: boolean;
+}
+
 export const STYLES = [
-  { id: "photo", label: "Photograph", text: "a striking, cinematic photograph with natural light and real textures" },
-  { id: "illustrated", label: "Illustration", text: "a clean, modern editorial illustration with confident shapes" },
-  { id: "painterly", label: "Painting", text: "a rich painterly artwork with visible brush texture" },
-  { id: "graphic", label: "Minimal graphic", text: "a bold minimal graphic design built from a few simple shapes and lots of negative space" },
-  { id: "vintage", label: "Vintage print", text: "a vintage screen-printed poster look with grain and limited ink colours" },
-  { id: "abstract", label: "Abstract", text: "an abstract composition of colour, light and form" },
-] as const;
+  {
+    id: "photo",
+    label: "Photograph",
+    text: "a crisp, professional photograph with natural light and real textures",
+    ideas:
+      "Photographic covers that sell use one clear subject: a single meaningful object shot close on a plain or softly coloured background, a confident portrait cropped tight, or a simple real-life detail. Bright and clean, not dark and moody.",
+  },
+  {
+    id: "illustrated",
+    label: "Illustration",
+    text: "a flat, modern editorial illustration with clean shapes and a soft, friendly palette",
+    ideas:
+      "Think of the flat illustrated covers on top self-help and lifestyle lists: a small, stylised figure or one symbolic object drawn in flat vector shapes, a soft pastel or bright background, and little decorative accents (sparkles, leaves, dots, squiggles) around it.",
+  },
+  {
+    id: "type",
+    label: "Bold type",
+    text: "a bold, type-led cover: huge, heavy title lettering fills most of the cover on one solid, bright background colour, with at most one small graphic accent",
+    ideas:
+      "Type-led covers like the big self-help bestsellers: the title in huge, heavy lettering on a single solid, bright colour, maybe one or two words picked out in a contrasting colour or a different typeface, and almost nothing else.",
+    typeLed: true,
+  },
+  {
+    id: "lettered",
+    label: "Hand lettering",
+    text: "a hand-lettered cover: playful, hand-drawn title lettering mixing a script and a bold sans, surrounded by small doodles and decorative accents on a light, patterned or pastel background",
+    ideas:
+      "Hand-lettered covers like popular workbooks, journals and devotionals: the title drawn by hand, mixing a flowing script word with bold capitals, framed by small doodles (hearts, stars, leaves, sparkles, little shapes) on a light pastel or softly patterned background.",
+    typeLed: true,
+  },
+  {
+    id: "painterly",
+    label: "Painting",
+    text: "a rich painterly artwork with visible brush texture",
+    ideas: "Painted covers that sell keep it simple: one object, flower, landscape or figure, painted loosely, with a calm background colour and room for big type.",
+  },
+  {
+    id: "graphic",
+    label: "Minimal graphic",
+    text: "a bold minimal graphic design built from a few simple shapes and lots of negative space",
+    ideas: "Minimal graphic covers: one strong symbol or a few geometric shapes that stand for the book's idea, two or three flat colours, lots of empty space and big clean type.",
+  },
+  {
+    id: "vintage",
+    label: "Vintage print",
+    text: "a vintage screen-printed poster look with grain and limited ink colours",
+    ideas: "Vintage print covers: a retro poster or screen-print look, two or three ink colours, paper grain, and a simple central image with chunky retro type.",
+  },
+  {
+    id: "abstract",
+    label: "Abstract",
+    text: "an abstract composition of colour, light and form",
+    ideas: "Abstract covers: colour fields, gradients, brush marks or organic shapes that carry the book's feeling, with the title set large and clean on top.",
+  },
+] as const satisfies readonly CoverStyle[];
 export type StyleId = (typeof STYLES)[number]["id"];
+
+const styleOf = (id: string): CoverStyle => STYLES.find((s) => s.id === id) ?? STYLES[0];
+/** The title lettering is the design, so the picture must carry the words. */
+export const isTypeLed = (id: string) => Boolean(styleOf(id).typeLed);
+
+/**
+ * What the Ideas button asks the writer's model for: ideas in the chosen style that look like the
+ * covers actually selling in this book's genre, not generic "cinematic" scenes.
+ */
+export function coverIdeasAsk(styleId: string, target: string, count: number): string {
+  const s = styleOf(styleId);
+  if (target === "back") {
+    return [
+      `Suggest ${count} different ideas for the BACK cover background, in this style: ${s.label}, ${s.text}.`,
+      "It sits behind a paragraph of text and a barcode, so it must be quiet and low in detail, carrying on the front cover's colours and motifs (a soft continuation of the pattern, one small motif, a gentle colour field).",
+      "One or two sentences each. No words in the picture.",
+    ].join(" ");
+  }
+  return [
+    `Suggest ${count} different front cover ideas in this style: ${s.label}, ${s.text}.`,
+    s.ideas,
+    "First think about what the current bestsellers in THIS book's Amazon category really look like (for example: self-help and personal growth for women often use huge confident type on one bright solid colour, flat pastel illustrations with a small figure and doodles, or one simple symbolic object; business books use bold type and one icon; thrillers use dark photos with huge type; romance uses illustrated couples or objects). Each idea should look at home next to those top sellers at thumbnail size, and stand out by colour or one clear idea.",
+    s.typeLed
+      ? "The title lettering IS the design: for each idea say how the title is set (weight, case, which words are biggest, colours), the background colour, and any small graphic accents."
+      : "Say what the picture shows, the colours, and where the title sits and how big, because the title is added on top later and must read at thumbnail size.",
+    "Make the ideas clearly different from each other. Two or three plain sentences each, the way a cover designer would brief an illustrator. Avoid stock clichés: no moody 'cinematic' lighting, no people at meeting tables, by windows or in silhouette against a sunset, unless the book truly calls for it. Don't copy any real book's cover or name other books.",
+  ].join(" ");
+}
 
 export interface PromptInput {
   target: Target;
@@ -143,7 +230,8 @@ export const LETTERING_MARK = "on the cover, large, clear and spelled exactly as
 
 /** The starting prompt the Desk writes for the writer, who can then edit it. */
 export function buildCoverPrompt(p: PromptInput): string {
-  const style = STYLES.find((s) => s.id === p.style)?.text ?? STYLES[0].text;
+  const style = styleOf(p.style).text;
+  const typeLed = p.target === "front" && isTypeLed(p.style);
   const parts: string[] = [];
   const about = p.book.description ? ` The book is about: ${firstSentences(p.book.description)}` : "";
   const idea = p.idea.trim() ? ` Show ${p.idea.trim().replace(/\.$/, "")}.` : "";
@@ -161,7 +249,7 @@ export function buildCoverPrompt(p: PromptInput): string {
       `Use this colour palette and keep to it: main colour ${p.palette.bg}, accent ${p.palette.accent}, and ${p.palette.fg} for anything light or for highlights.`,
     );
   }
-  if (p.target === "front" && p.lettering) {
+  if (p.target === "front" && (p.lettering || typeLed)) {
     parts.push(`Set the title "${p.book.title}"${p.book.subtitle ? ` and subtitle "${p.book.subtitle}"` : ""} and the author name "${p.book.author}" ${LETTERING_MARK}.`);
   } else if (p.target === "front") {
     parts.push("Do not include any text, letters or numbers: the title is added later. Leave calm, uncluttered space in the top third for the title and at the bottom for the author name.");

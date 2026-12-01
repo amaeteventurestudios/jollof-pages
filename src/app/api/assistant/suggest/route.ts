@@ -9,6 +9,7 @@ import { withoutSuggestions } from "@/lib/doc/suggestions";
 import { SUGGEST, parseList, type SuggestKind } from "@/lib/assistant";
 import { amazonSearches, keepReal } from "@/lib/amazon-searches";
 import { categoryWalker, realCategories } from "@/lib/amazon-categories";
+import { coverIdeasAsk } from "@/lib/cover-ai";
 import type { Book, Chapter } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -24,7 +25,7 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
 export async function POST(req: Request) {
   const me = await caller(bearer(req));
   if (!me) return json({ error: "Sign in first." }, 401);
-  const b = (await req.json().catch(() => ({}))) as { kind?: SuggestKind; bookId?: string; context?: Record<string, string> };
+  const b = (await req.json().catch(() => ({}))) as { kind?: SuggestKind; bookId?: string; context?: Record<string, string>; options?: Record<string, string> };
   const spec = b.kind && SUGGEST[b.kind];
   if (!spec) return json({ error: "Unknown suggestion." }, 400);
   const r = await resolve(me);
@@ -84,7 +85,8 @@ export async function POST(req: Request) {
   try {
     if (b.kind === "keywords") return json({ items: await amazonKeywords(facts, run, req.signal), source: "amazon" });
     if (b.kind === "categories") return json({ items: await amazonCategories(facts, run, req.signal), source: "amazon" });
-    const items = parseList(await run(system, `${facts.join("\n\n")}\n\n${spec.ask}`), spec.count);
+    const ask = b.kind === "cover" ? coverIdeasAsk(String(b.options?.style ?? ""), String(b.options?.target ?? "front"), spec.count) : spec.ask;
+    const items = parseList(await run(system, `${facts.join("\n\n")}\n\n${ask}`), spec.count);
     if (!items.length) return json({ error: "The model didn't return any suggestions. Try again." }, 502);
     return json({ items });
   } catch (e) {
