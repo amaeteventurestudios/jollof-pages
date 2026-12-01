@@ -11,6 +11,13 @@ Amazon from moving the book out, with the numbers in front of them instead of gu
 
 ## Decisions already made (owner, December 1, 2026)
 
+- **Two products, one engine.** AuthorNX gets the full research tool: search any keyword, any
+  category, any book, to decide what to write and where it can rank. Jollof Pages gets a light
+  version tied to the book being written: Find on Amazon for keywords and for categories always
+  works from that book's own title, subtitle, series, hook, description and manuscript. There is
+  no free search box on Jollof Pages. Both call the same Amazon data module, so a fix or the later
+  switch to paid data reaches both.
+
 - **Data source: Amazon's public pages (option B).** The Associates product API needs qualifying
   sales to stay open, so it is not an option now. The owner accepts the risk that Amazon's terms
   forbid automated collection, because for now the owner is the only user.
