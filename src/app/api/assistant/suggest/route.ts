@@ -27,6 +27,7 @@ export async function POST(req: Request) {
   const b = (await req.json().catch(() => ({}))) as { kind?: SuggestKind; bookId?: string; context?: Record<string, string> };
   const spec = b.kind && SUGGEST[b.kind];
   if (!spec) return json({ error: "Unknown suggestion." }, 400);
+  if ((b.kind === "keywords" || b.kind === "categories") && !amazonTurn(me.id)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
   const r = await resolve(me);
   if (typeof r === "string") return json({ error: r, setup: true }, 400);
 
@@ -89,6 +90,18 @@ export async function POST(req: Request) {
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, 502);
   }
+}
+
+/** Each author gets a few Amazon searches per ten minutes, so the server stays a light visitor. */
+const AMAZON_TURNS = 8;
+const amazonRuns = new Map<string, number[]>();
+function amazonTurn(who: string): boolean {
+  const since = Date.now() - 10 * 60 * 1000;
+  const runs = (amazonRuns.get(who) ?? []).filter((t) => t > since);
+  if (runs.length >= AMAZON_TURNS) return false;
+  runs.push(Date.now());
+  amazonRuns.set(who, runs);
+  return true;
 }
 
 /**

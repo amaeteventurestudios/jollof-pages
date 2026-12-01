@@ -83,7 +83,7 @@ export function matchName(want: string, list: Node[]): Node | null {
       nw.filter((x) => words.has(x)).length / Math.max(nw.length, words.size);
     if (s > score) [best, score] = [n, s];
   }
-  return score >= 0.5 ? best : null;
+  return score > 0.5 ? best : null;
 }
 
 /** Pages are kept for a day: the category tree barely changes, and this keeps our visits few. */
@@ -112,7 +112,8 @@ export function categoryWalker(
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < DAY) return hit.page;
     const p = readPage(await fetcher(pageUrl(id), signal));
-    cache.set(key, { at: Date.now(), page: p });
+    // an empty page is a hiccup or a quiet block, not Amazon's tree: don't keep it
+    if (p.children.length) cache.set(key, { at: Date.now(), page: p });
     return p;
   }
   /** Follows a "A > B > C" path down Amazon's tree as far as it really goes. */

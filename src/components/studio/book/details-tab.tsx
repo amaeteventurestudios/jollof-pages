@@ -183,7 +183,10 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
               kind="keywords"
               label="Find on Amazon (real reader searches)"
               autoFill
-              onUndo={() => before.current.keywords && pick("keywords", before.current.keywords)}
+              onUndo={() => {
+                if (before.current.keywords) pick("keywords", before.current.keywords);
+                before.current.keywords = undefined;
+              }}
               bookId={book.id}
               context={typed}
               onPick={(v) => {
@@ -194,7 +197,7 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
                 );
               }}
               onPickAll={(items) => {
-                before.current.keywords = d.keywords;
+                before.current.keywords ??= d.keywords;
                 pick("keywords", [...items, "", "", "", "", "", "", ""].slice(0, 7));
               }}
             />
@@ -224,12 +227,15 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
                 kind="categories"
                 label="Find on Amazon (real categories)"
                 autoFill
-                onUndo={() => before.current.categories !== undefined && pick("categories", before.current.categories)}
+                onUndo={() => {
+                  if (before.current.categories !== undefined) pick("categories", before.current.categories);
+                  before.current.categories = undefined;
+                }}
                 bookId={book.id}
                 context={typed}
                 onPick={(v) => pick("categories", d.categories.trim() ? `${d.categories.trim()}\n${v}` : v)}
                 onPickAll={(items) => {
-                  before.current.categories = d.categories;
+                  before.current.categories ??= d.categories;
                   pick("categories", items.slice(0, 3).join("\n"));
                 }}
               />

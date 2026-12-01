@@ -102,8 +102,8 @@ const JUNK = [
 
 /** True when the phrase is for a product, an age group or a format rather than a subject, unless the book itself is about that. */
 export function isJunk(phrase: string, about: string): boolean {
-  const words = phrase.split(/[^a-z0-9'-]+/).filter(Boolean);
-  const own = new Set(about.toLowerCase().split(/[^a-z0-9'-]+/));
+  const words = phrase.split(/[^\p{L}\p{N}'-]+/u).filter(Boolean);
+  const own = new Set(about.toLowerCase().split(/[^\p{L}\p{N}'-]+/u));
   return (
     words.some((w) => JUNK.includes(w) && !own.has(w)) ||
     /\b(19|20)\d\d\b|\bfor free\b|\b\d+ year old\b/.test(phrase)
@@ -146,14 +146,14 @@ export async function amazonSearches(
   // Amazon gives about one finish per start, so like a reader typing we try each start with every
   // next letter in the Books store, and the start alone in both stores
   const letters = "abcdefghijklmnopqrstuvwxyz".split("");
-  const urls = clean.flatMap((s) => [
+  const urls = clean.flatMap((s, i) => [
     ...AMAZON_STORES.flatMap((a) => [s, `${s} `].map((p) => suggestUrl(p, a))),
-    ...letters.map((l) => suggestUrl(`${s} ${l}`, "stripbooks")),
+    ...(i < 4 ? letters.map((l) => suggestUrl(`${s} ${l}`, "stripbooks")) : []),
   ]);
   const hits = new Map<string, number>();
   let answered = 0;
   // a few at a time, the way a quick typist would
-  for (let i = 0; i < urls.length; i += 8) {
+  for (let i = 0; i < urls.length && !opts.signal?.aborted; i += 8) {
     await Promise.all(
       urls.slice(i, i + 8).map(async (url) => {
         const ctl = new AbortController();
