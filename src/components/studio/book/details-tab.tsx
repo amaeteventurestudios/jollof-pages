@@ -242,13 +242,13 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
                 onPick={(v) => pick("categories", d.categories.trim() ? `${d.categories.trim()}\n${v}` : v)}
                 onPickAll={(items) => {
                   before.current.categories = now.current.categories;
-                  pick("categories", items.slice(0, 3).join("\n"));
+                  pick("categories", items.join("\n"));
                 }}
               />
             }
-            hint="One per line. Find on Amazon reads your title, subtitle and description and checks every category against Amazon's own Best Sellers lists, narrowest first. KDP takes three. To check one, open its Best Sellers list on Amazon and look at the Best Sellers Rank of the #100 book: the bigger that number, the fewer sales you need to get in."
+            hint="One per line. KDP takes three for the Kindle book and three for print. Find on Amazon reads your book and checks every category against Amazon's own Best Sellers lists, going as narrow as fits. Easiest first, with about how many sales a day it takes to be #1 and to make the top 10 (an estimate)."
           >
-            <Textarea id="d-cat" rows={3} value={d.categories} onChange={(e) => set("categories", e.target.value)} />
+            <Textarea id="d-cat" rows={6} value={d.categories} onChange={(e) => set("categories", e.target.value)} />
           </Field>
           <Field id="d-lang" label="Language" hint="The language this book is written in. Stores use it to show your book to the right readers.">
             <select id="d-lang" value={d.language} onChange={(e) => set("language", e.target.value)} className="h-9 w-64 rounded-md border border-input bg-card px-3 text-sm">

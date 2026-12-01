@@ -7,7 +7,7 @@ import { pb } from "@/lib/pb";
 import { SUGGEST, type SuggestKind } from "@/lib/assistant";
 import { cn } from "@/lib/utils";
 
-type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; kept?: boolean; filled?: boolean } | { at: "error"; error: string; setup?: boolean };
+type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; details?: string[]; kept?: boolean; filled?: boolean } | { at: "error"; error: string; setup?: boolean };
 
 const THINKING = ["Reading your book", "Thinking like a reader", "Trying a few ideas", "Picking the best ones"];
 const SEARCHING = ["Reading your title, subtitle and description", "Searching Amazon", "Reading what readers type", "Picking the best fits for your book"];
@@ -134,13 +134,13 @@ export function AiSuggest({
         headers: { "Content-Type": "application/json", Authorization: pb().authStore.token },
         body: JSON.stringify({ kind, bookId, context: context?.(), options }),
       });
-      const body = (await res.json().catch(() => ({}))) as { items?: string[]; error?: string; setup?: boolean };
+      const body = (await res.json().catch(() => ({}))) as { items?: string[]; details?: string[]; error?: string; setup?: boolean };
       if (!res.ok || !body.items) setState({ at: "error", error: body.error || `Request failed (${res.status}).`, setup: body.setup });
       else {
         writeKept(key, body.items, null);
         const filled = Boolean(autoFill && onPickAll);
         if (filled) onPickAll!(body.items);
-        setState({ at: "items", items: body.items, filled });
+        setState({ at: "items", items: body.items, details: body.details, filled });
       }
     } catch (e) {
       setState({ at: "error", error: e instanceof Error ? e.message : String(e) });
@@ -260,7 +260,10 @@ export function AiSuggest({
                       )}
                       style={{ animationDelay: `${i * 60}ms` }}
                     >
-                      <p className={cn("min-w-0 cursor-text text-[14px] leading-relaxed text-ink select-text", long && "whitespace-pre-line")}>{item}</p>
+                      <div className="min-w-0">
+                        <p className={cn("cursor-text text-[14px] leading-relaxed text-ink select-text", long && "whitespace-pre-line")}>{item}</p>
+                        {state.details?.[i] && <p className="mt-0.5 text-[12px] text-soft">{state.details[i]}</p>}
+                      </div>
                       <div className="flex shrink-0 items-center gap-1.5 justify-self-end">
                         <button
                           type="button"
@@ -331,7 +334,7 @@ export function AiSuggest({
                     }}
                     className="h-9 rounded-md bg-primary text-[13px] font-semibold text-primary-foreground hover:bg-primary/90"
                   >
-                    {kind === "categories" ? "Use the top 3" : `Use all ${state.items.length}`}
+                    {`Use all ${state.items.length}`}
                   </button>
                 )}
               </>
