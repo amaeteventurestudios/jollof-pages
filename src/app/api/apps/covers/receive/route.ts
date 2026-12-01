@@ -20,6 +20,7 @@ const WRAP_MAX = 50 * 1024 * 1024;
  *   edition  paperback | hardcover (which print file the wrap is)
  *   front    the front panel as a JPEG: becomes the ebook cover and the website cover
  *   wrap     the full sheet as a one-page PDF: becomes the paperback or hardcover cover PDF
+ *   preview  a small JPEG of the whole wrap, shown on the Cover tab
  *   design   Studio's design id, and url, a link back to it
  * Each file is checked the way KDP's uploader would check it before it is kept.
  */
@@ -72,6 +73,10 @@ export async function POST(req: Request) {
     results.wrap = { ...check, width: sheet.width, height: sheet.height, pages: sheet.pages };
     // A wrong size is kept (it is still the writer's latest cover) and Publish shows what to fix.
     fd.append(edition === "hardcover" ? "cover_hardcover" : "cover_full", new File([bytes as BlobPart], `${name}-${edition}-cover.pdf`, { type: "application/pdf" }));
+    const preview = form.get("preview");
+    if (preview instanceof File && preview.size <= 5 * 1024 * 1024 && /^image\/(jpeg|png|webp)$/.test(preview.type)) {
+      fd.append(edition === "hardcover" ? "cover_hardcover_preview" : "cover_full_preview", new File([new Uint8Array(await preview.arrayBuffer()) as BlobPart], `${name}-${edition}-preview.jpg`, { type: preview.type }));
+    }
   }
 
   const now = new Date().toISOString();
