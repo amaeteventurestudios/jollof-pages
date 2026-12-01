@@ -283,7 +283,10 @@ async function amazonCategories(
   for (const f of found) {
     options.add(f.path);
     // if Amazon pushes back here, keep the category and just skip going narrower under it
-    const here = await w.page(f.nodes[f.nodes.length - 1].id).catch(() => null);
+    const here = await w.page(f.nodes[f.nodes.length - 1].id).catch((e) => {
+      if (signal.aborted) throw e;
+      return null;
+    });
     if (here && !here.leaf) for (const k of here.children) options.add(`${f.path} > ${k.name}`);
   }
   let paths = first;
