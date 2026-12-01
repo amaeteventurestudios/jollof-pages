@@ -93,7 +93,7 @@ export async function POST(req: Request) {
 }
 
 /** Each author gets a few Amazon searches per ten minutes, so the server stays a light visitor. */
-const AMAZON_TURNS = 8;
+const AMAZON_TURNS = 5;
 const amazonRuns = new Map<string, number[]>();
 function amazonTurn(who: string): boolean {
   const since = Date.now() - 10 * 60 * 1000;
@@ -121,7 +121,7 @@ async function amazonKeywords(facts: string[], run: (sys: string, prompt: string
     10,
   );
   if (!seeds.length) throw new Error("The model didn't return any search ideas. Try again.");
-  const pool = await amazonSearches(seeds, { about: book.slice(0, 4000), signal });
+  const pool = await amazonSearches(seeds, { about: facts.filter((f) => /^(Title|Subtitle|Hook|Description)\b[^:\n]*:/i.test(f)).join("\n"), signal });
   if (!pool.length) throw new Error("Amazon had no book searches for this subject. Add a subtitle or a line about the book and try again.");
   const list = pool.slice(0, 80).map((p) => p.phrase);
   const picks = parseList(

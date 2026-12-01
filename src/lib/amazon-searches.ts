@@ -148,7 +148,7 @@ export async function amazonSearches(
   const letters = "abcdefghijklmnopqrstuvwxyz".split("");
   const urls = clean.flatMap((s, i) => [
     ...AMAZON_STORES.flatMap((a) => [s, `${s} `].map((p) => suggestUrl(p, a))),
-    ...(i < 4 ? letters.map((l) => suggestUrl(`${s} ${l}`, "stripbooks")) : []),
+    ...(i < 2 ? letters.map((l) => suggestUrl(`${s} ${l}`, "stripbooks")) : []),
   ]);
   const hits = new Map<string, number>();
   let answered = 0;

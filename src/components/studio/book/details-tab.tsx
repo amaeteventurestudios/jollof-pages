@@ -74,6 +74,11 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
   const busy = useRef<Promise<void>>(Promise.resolve());
   // what the keyword and category boxes held before Find on Amazon filled them, for undo
   const before = useRef<{ keywords?: string[]; categories?: string }>({});
+  // the form as it is now, read when a slow Amazon search lands rather than when it was clicked
+  const now = useRef(d);
+  useEffect(() => {
+    now.current = d;
+  });
   function persist(next: typeof d) {
     const snap = JSON.stringify(next);
     if (snap === saved.current || !next.title.trim()) return busy.current;
@@ -112,7 +117,8 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
   }, [d]);
   /** use a suggestion: fill the field and save it straight away */
   const pick = <K extends keyof typeof d>(k: K, v: (typeof d)[K]) => {
-    const next = { ...d, [k]: v };
+    const next = { ...now.current, [k]: v };
+    now.current = next;
     setD(next);
     void persist(next);
   };
@@ -183,7 +189,6 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
               kind="keywords"
               label="Find on Amazon (real reader searches)"
               autoFill
-              onDone={() => (before.current.keywords = undefined)}
               onUndo={() => {
                 if (before.current.keywords) pick("keywords", before.current.keywords);
                 before.current.keywords = undefined;
@@ -198,7 +203,7 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
                 );
               }}
               onPickAll={(items) => {
-                before.current.keywords ??= d.keywords;
+                before.current.keywords = now.current.keywords;
                 pick("keywords", [...items, "", "", "", "", "", "", ""].slice(0, 7));
               }}
             />
@@ -228,7 +233,6 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
                 kind="categories"
                 label="Find on Amazon (real categories)"
                 autoFill
-                onDone={() => (before.current.categories = undefined)}
                 onUndo={() => {
                   if (before.current.categories !== undefined) pick("categories", before.current.categories);
                   before.current.categories = undefined;
@@ -237,7 +241,7 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
                 context={typed}
                 onPick={(v) => pick("categories", d.categories.trim() ? `${d.categories.trim()}\n${v}` : v)}
                 onPickAll={(items) => {
-                  before.current.categories ??= d.categories;
+                  before.current.categories = now.current.categories;
                   pick("categories", items.slice(0, 3).join("\n"));
                 }}
               />
