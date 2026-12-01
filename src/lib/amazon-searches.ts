@@ -202,3 +202,28 @@ export function keepReal(
   }
   return out.slice(0, count);
 }
+
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}']+/u)
+    .filter(Boolean);
+
+/** The real Amazon searches that a piece of writing contains word for word, longest first. */
+export function phrasesIn(text: string, pool: { phrase: string }[]): string[] {
+  const t = ` ${words(text).join(" ")} `;
+  const found = pool
+    .map((p) => p.phrase)
+    .filter((p) => t.includes(` ${words(p).join(" ")} `))
+    .sort((a, b) => b.length - a.length);
+  // "anxiety relief" inside "christian anxiety relief" is the same find, so keep the longer one
+  return found.filter(
+    (p, i) => !found.slice(0, i).some((q) => ` ${q} `.includes(` ${p} `)),
+  );
+}
+
+/** KDP allows 200 characters for the title and subtitle together. */
+export const KDP_TITLE_LIMIT = 200;
+export function fitsKdp(title: string, subtitle: string): boolean {
+  return title.trim().length + subtitle.trim().length <= KDP_TITLE_LIMIT;
+}

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { caller } from "@/lib/server/credits";
 import { resolve, streamReply } from "@/lib/server/assistant";
 import { bearer } from "@/lib/server/load-book";
@@ -7,7 +8,7 @@ import { elementKind } from "@/lib/elements";
 import { plainText } from "@/lib/doc/types";
 import { withoutSuggestions } from "@/lib/doc/suggestions";
 import { SUGGEST, parseList, type SuggestKind } from "@/lib/assistant";
-import { amazonSearches, keepReal } from "@/lib/amazon-searches";
+import { amazonSearches, fitsKdp, keepReal, phrasesIn } from "@/lib/amazon-searches";
 import { STORES, categoryWalker, realPaths, type RealCategory, type StoreKey } from "@/lib/amazon-categories";
 import { perDayText, salesPerDay } from "@/lib/rank-sales";
 import { isAdmin } from "@/lib/server/admin";
@@ -32,7 +33,6 @@ export async function POST(req: Request) {
   if (!spec) return json({ error: "Unknown suggestion." }, 400);
   const r = await resolve(me);
   if (typeof r === "string") return json({ error: r, setup: true }, 400);
-  if ((b.kind === "keywords" || b.kind === "categories") && !amazonTurn(me.id)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
 
   const facts: string[] = [];
   if (b.bookId) {
@@ -67,6 +67,13 @@ export async function POST(req: Request) {
     if (val) facts.push(`${k}: ${val}`);
   }
   if (!facts.length) return json({ error: "Type a working title or a line about the book first, so there is something to go on." }, 400);
+  // the shared Amazon search belongs to this book as it reads now: a new title starts a fresh one (not the subtitle, which these buttons write)
+  const about = facts.filter((f) => /^Title\b[^:\n]*:/i.test(f)).join("\n").toLowerCase();
+  const poolKey = b.bookId ? `${me.id}:${b.bookId}:${createHash("sha1").update(about).digest("hex").slice(0, 12)}` : `${me.id}:`;
+  const usesAmazon = b.kind === "keywords" || b.kind === "categories" || (WRITTEN.has(b.kind!) && !keptPool(poolKey));
+  // out of Amazon runs: the writing buttons still write, just without searches; the finders stop
+  const amazonOk = !usesAmazon || amazonTurn(me.id);
+  if (!amazonOk && !WRITTEN.has(b.kind!)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
 
   const system = [
     "You help authors publish their books in Jollof Pages. You make suggestions the author chooses from.",
@@ -85,7 +92,8 @@ export async function POST(req: Request) {
     return text;
   };
   try {
-    if (b.kind === "keywords") return json({ items: await amazonKeywords(facts, run, req.signal), source: "amazon" });
+    if (b.kind === "keywords") return json({ items: await amazonKeywords(facts, run, req.signal, poolKey), source: "amazon" });
+    if (WRITTEN.has(b.kind!)) return json({ ...(await amazonWritten(b.kind!, facts, run, req.signal, amazonOk ? poolKey : null)), source: "amazon" });
     // sales numbers mean reading Amazon's book pages; only the owner's own accounts do that for now
     if (b.kind === "categories") return json({ ...(await amazonCategories(facts, run, req.signal, await isAdmin(me.email))), source: "amazon" });
     const ask = b.kind === "cover" ? coverIdeasAsk(String(b.options?.style ?? ""), String(b.options?.target ?? "front"), spec.count) : spec.ask;
@@ -114,10 +122,39 @@ function amazonTurn(who: string): boolean {
  * would start typing, Amazon's search box says how real readers finish them, and the model then
  * picks the seven that fit this book best from Amazon's list. Anything not on that list is dropped.
  */
-async function amazonKeywords(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal): Promise<string[]> {
+async function amazonKeywords(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal, poolKey: string): Promise<string[]> {
   const book = facts.join("\n\n");
-  const seedSys =
-    "You help authors find what readers type into Amazon's search box. Answer with a JSON array of strings and nothing else.";
+  // "Search again" on keywords really searches again; the fresh result is shared with the writing buttons
+  const pool = await searchPool(facts, run, signal, poolKey, true);
+  const list = pool.slice(0, 80).map((p) => p.phrase);
+  const picks = parseList(
+    await run(
+      SEED_SYS,
+      `${book}\n\nThese are real searches people typed into Amazon's book and Kindle stores:\n${list.map((p) => `- ${p}`).join("\n")}\n\nPick the 7 that a reader of THIS book is most likely to use and that this book honestly answers. Prefer specific phrases of 3 to 5 words over broad ones, and spread them across different angles. Copy each one exactly as written in the list.`,
+    ),
+    10,
+  );
+  return keepReal(picks, pool, 7);
+}
+
+const SEED_SYS = "You help authors find what readers type into Amazon's search box. Answer with a JSON array of strings and nothing else.";
+type Pool = { phrase: string; hits: number }[];
+
+/** A book's real Amazon searches are kept for a few hours, so the keywords, subtitle, hook and description buttons share one search. */
+const pools = new Map<string, { at: number; pool: Pool }>();
+const POOL_HOURS = 6;
+function keptPool(key: string): Pool | null {
+  if (key.endsWith(":")) return null; // no book yet, nothing to share
+  const hit = pools.get(key);
+  return hit && Date.now() - hit.at < POOL_HOURS * 3600_000 ? hit.pool : null;
+}
+
+/** The model names what a reader would start typing; Amazon's search box says how real readers finish it. */
+async function searchPool(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal, key: string, fresh = false): Promise<Pool> {
+  const kept = fresh ? null : keptPool(key);
+  if (kept) return kept;
+  const book = facts.join("\n\n");
+  const seedSys = SEED_SYS;
   const seeds = parseList(
     await run(
       seedSys,
@@ -128,15 +165,79 @@ async function amazonKeywords(facts: string[], run: (sys: string, prompt: string
   if (!seeds.length) throw new Error("The model didn't return any search ideas. Try again.");
   const pool = await amazonSearches(seeds, { about: facts.filter((f) => /^(Title|Subtitle|Hook|Description)\b[^:\n]*:/i.test(f)).join("\n"), signal });
   if (!pool.length) throw new Error("Amazon had no book searches for this subject. Add a subtitle or a line about the book and try again.");
-  const list = pool.slice(0, 80).map((p) => p.phrase);
-  const picks = parseList(
-    await run(
-      seedSys,
-      `${book}\n\nThese are real searches people typed into Amazon's book and Kindle stores:\n${list.map((p) => `- ${p}`).join("\n")}\n\nPick the 7 that a reader of THIS book is most likely to use and that this book honestly answers. Prefer specific phrases of 3 to 5 words over broad ones, and spread them across different angles. Copy each one exactly as written in the list.`,
+  if (!key.endsWith(":")) {
+    for (const [k, v] of pools) if (Date.now() - v.at >= POOL_HOURS * 3600_000) pools.delete(k);
+    pools.set(key, { at: Date.now(), pool });
+  }
+  return pool;
+}
+
+const WRITTEN = new Set<SuggestKind>(["subtitle", "pitch", "description"]);
+const WRITE_ASK: Partial<Record<SuggestKind, (title: string) => string>> = {
+  subtitle: (title) =>
+    `Write 5 subtitles for this book. Each one says who the book is for and what it helps them do, and works in 2 or 3 of the searches above, word for word, so they read naturally (not a list of keywords). Title and subtitle together must stay under 200 characters; the title is "${title}", so keep each subtitle under ${Math.max(40, 190 - title.length)} characters. For fiction, a short tagline that still uses a search. No colon at the start.`,
+  pitch: () =>
+    "Write 4 one-line hooks for this book, about 20 words each, that make a browser want to read it. Each one works in at least one of the searches above, word for word, the way a person would say it.",
+  description: () =>
+    "Write 2 different book descriptions (blurbs) for the Amazon store page, 150 to 220 words each. Open with a strong hook, keep paragraphs short, end with a call to read. Work in 4 to 6 different searches from the list above, word for word, where they read naturally; never stack them or repeat one. Separate paragraphs with a blank line. Plain text, no headings or markdown.",
+};
+
+/**
+ * Subtitle, hook and description are written by the author's model around real Amazon searches,
+ * and under each one we show which searches it really contains, so the author sees the reason.
+ */
+async function amazonWritten(
+  kind: SuggestKind,
+  facts: string[],
+  run: (sys: string, prompt: string) => Promise<string>,
+  signal: AbortSignal,
+  poolKey: string | null,
+): Promise<{ items: string[]; details: string[] }> {
+  // if Amazon is unreachable or has nothing on this subject, the author still gets options, marked as such
+  const pool = poolKey === null ? ([] as Pool) : await searchPool(facts, run, signal, poolKey).catch((e) => {
+    if (signal.aborted) throw e;
+    return [] as Pool;
+  });
+  const title = (facts.find((f) => f.startsWith("Title (as typed):")) ?? facts.find((f) => f.startsWith("Title:")) ?? "").replace(/^[^:]*:\s*/, "").trim();
+  const count = SUGGEST[kind].count;
+  const sys = [
+    "You help authors publish their books in Jollof Pages. You write options the author chooses from.",
+    "Base everything on the book details given. Never invent facts about the author or promise what the book doesn't deliver.",
+    `Answer with a JSON array of exactly ${count} strings and nothing else: no preamble, no numbering, no markdown.`,
+  ].join(" ");
+  const list = pool.slice(0, 60).map((p) => `- ${p.phrase}`).join("\n");
+  const prompt = pool.length
+    ? `${facts.join("\n\n")}\n\nThese are real searches people typed into Amazon's book and Kindle stores, most common first:\n${list}\n\nUse only the searches that this book honestly answers. ${WRITE_ASK[kind]!(title)}`
+    : `${facts.join("\n\n")}\n\n${SUGGEST[kind].ask}${kind === "subtitle" && title ? ` Title and subtitle together must stay under 200 characters; the title is "${title}".` : ""}`;
+  const raw = parseList(await run(sys, prompt), count + 2);
+  const items = raw
+    .map((t) => (kind === "subtitle" ? t.replace(/^[:\s]+/, "").replace(/\.$/, "").trim() : t))
+    .filter((t) => kind !== "subtitle" || fitsKdp(title, t))
+    .map((t) => ({ t, found: phrasesIn(t, pool) }))
+    // options that really carry a search come first
+    .sort((a, b) => Number(b.found.length > 0) - Number(a.found.length > 0))
+    .slice(0, count);
+  if (!items.length)
+    throw new Error(
+      kind === "subtitle" && title.length > 150
+        ? `Your title is ${title.length} characters, which leaves almost no room for a subtitle under KDP's 200-character limit. Try a shorter title first.`
+        : "The model didn't return anything that fits. Try again.",
+    );
+  return {
+    items: items.map((i) => i.t),
+    details: items.map(({ t, found }) =>
+      [
+        !pool.length
+          ? "Amazon's searches couldn't be read this time, so this one is written without them."
+          : found.length
+            ? `Real Amazon searches in it: ${found.map((f) => `"${f}"`).join(", ")}`
+            : "No exact Amazon search in this one.",
+        kind === "subtitle" && title ? `${title.length + t.length} of 200 characters with the title.` : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
     ),
-    10,
-  );
-  return keepReal(picks, pool, 7);
+  };
 }
 
 /**
@@ -181,8 +282,12 @@ async function amazonCategories(
   const options = new Set<string>();
   for (const f of found) {
     options.add(f.path);
-    const here = await w.page(f.nodes[f.nodes.length - 1].id);
-    if (!here.leaf) for (const k of here.children) options.add(`${f.path} > ${k.name}`);
+    // if Amazon pushes back here, keep the category and just skip going narrower under it
+    const here = await w.page(f.nodes[f.nodes.length - 1].id).catch((e) => {
+      if (signal.aborted) throw e;
+      return null;
+    });
+    if (here && !here.leaf) for (const k of here.children) options.add(`${f.path} > ${k.name}`);
   }
   let paths = first;
   if (options.size > found.length) {
@@ -204,7 +309,10 @@ async function amazonCategories(
   type Row = RealCategory & { first?: number; tenth?: number };
   const rows: Row[] = [...kindle, ...books];
   if (withSales) {
+    // sales take three page reads per category; past this point the author waits too long, so the rest go without
+    const until = Date.now() + 25_000;
     for (const r of rows) {
+      if (Date.now() > until || signal.aborted) break;
       try {
         const cw = categoryWalker(undefined, signal, r.store);
         const pg = await cw.page(r.nodes[r.nodes.length - 1].id);
