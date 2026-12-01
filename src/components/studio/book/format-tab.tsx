@@ -1,6 +1,7 @@
 "use client";
 
-import { BLEED, coverGeometry, estimatePages, HARDCOVER, HARDCOVER_TRIMS, hardcoverTrim, inches, maxPages, minOutside, minPages, PAPER_LABELS, pageGeometry, TRIM_SIZES, type Binding, type PaperType } from "@/lib/kdp";
+import { editionPages } from "@/lib/cover-check";
+import { BLEED, coverGeometry, HARDCOVER, HARDCOVER_TRIMS, hardcoverTrim, inches, maxPages, minOutside, minPages, PAPER_LABELS, pageGeometry, TRIM_SIZES, type Binding, type PaperType } from "@/lib/kdp";
 import { useState } from "react";
 import { getTheme, themeFor, THEME_FONTS_HREFS, type InteriorTheme, type ThemeCustom } from "@/lib/themes";
 import { FONTS, type FontRole } from "@/lib/fonts";
@@ -15,11 +16,7 @@ import type { Workspace } from "./workspace";
 import { EditStyles } from "./edit-styles";
 
 export function usePageCount(ws: Workspace, binding: Binding = "paperback"): { pages: number; estimated: boolean } {
-  const f = bookFormat(ws.book);
-  const built = binding === "hardcover" ? ws.book.hardcover_page_count : ws.book.page_count;
-  if (built) return { pages: built, estimated: false };
-  const { trim } = printEdition(f, binding);
-  return { pages: estimatePages(ws.book.word_count || 0, trim, ws.chapters.length, f.largePrint ? 16 : f.fontSize), estimated: true };
+  return editionPages(ws.book, ws.chapters.length, binding);
 }
 
 function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint: string }) {

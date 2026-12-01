@@ -19,6 +19,7 @@ import { usePageCount } from "./format-tab";
 import type { Workspace } from "./workspace";
 import { toWebp } from "@/lib/webp";
 import { RefitCover, type RefitResult } from "./refit-cover";
+import { StudioCoverCard, StudioCoverPreview } from "./studio-cover-card";
 
 function dataUrlToBlob(url: string): Blob {
   const [head, b64] = url.split(",");
@@ -40,6 +41,10 @@ export function CoverTab({ ws }: { ws: Workspace }) {
   const g = coverGeometry(edition.trim, pages, edition.paper, binding);
   const modes = f.hardcover || mode === "hardcover" ? (["ebook", "print", "hardcover"] as const) : (["ebook", "print"] as const);
   const editionName = binding === "hardcover" ? "Hardcover" : "Paperback";
+  // a cover sent back from Jollof Studio shows here instead of the Desk's own designer
+  const studioEntry = (book.cover_studio ?? {})[binding];
+  const [deskDesigner, setDeskDesigner] = useState(false);
+  const fromStudio = Boolean(studioEntry?.sentAt) && !deskDesigner;
   const [design, setDesign] = useState<CoverDesign>(() => ({ ...defaultDesign(), ...((book.cover_design as Partial<CoverDesign>) ?? {}) }));
   const [guides, setGuides] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -211,6 +216,10 @@ export function CoverTab({ ws }: { ws: Workspace }) {
           ))}
         </div>
 
+        <StudioCoverCard ws={ws} binding={binding} pages={pages} design={design} />
+
+        {!fromStudio && (
+          <>
         <fieldset>
           <legend className="text-sm font-medium">Layout</legend>
           <div className="mt-2 grid grid-cols-2 gap-2">
@@ -318,8 +327,11 @@ export function CoverTab({ ws }: { ws: Workspace }) {
           <Sparkles className="text-primary" /> Make artwork with AI
         </Button>
 
+          </>
+        )}
+
         <div className="grid gap-2 border-t border-border pt-5">
-          {mode === "ebook" ? (
+          {fromStudio ? null : mode === "ebook" ? (
             <Button onClick={saveEbookCover} disabled={!!busy}>
               {busy === "ebook" ? <Loader2 className="animate-spin" /> : <Download />} Save as ebook cover
             </Button>
@@ -347,6 +359,10 @@ export function CoverTab({ ws }: { ws: Workspace }) {
       </aside>
 
       <section className="min-w-0">
+        {fromStudio ? (
+          <StudioCoverPreview book={book} mode={mode} g={g} pages={pages} onDeskDesigner={() => setDeskDesigner(true)} />
+        ) : (
+          <>
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 text-sm">
           <p className="text-ink-2">
             {mode === "ebook"
@@ -388,7 +404,9 @@ export function CoverTab({ ws }: { ws: Workspace }) {
             boxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
           }}
         />
-        {book.cover && (
+          </>
+        )}
+        {book.cover && !fromStudio && (
           <div className="mt-6 flex items-center gap-4">
             <div className="w-20">
               <BookCover book={book} thumb="480x0" />

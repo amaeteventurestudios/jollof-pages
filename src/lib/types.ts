@@ -137,6 +137,11 @@ export interface Book {
   cover: string;
   cover_full: string;
   cover_design: unknown;
+  /** covers designed in Jollof Studio, by edition (see CoverStudio) */
+  cover_studio?: CoverStudio | null;
+  /** a small picture of each cover PDF sent from Jollof Studio, for the Cover tab */
+  cover_full_preview?: string;
+  cover_hardcover_preview?: string;
   format: Partial<BookFormat> | null;
   goal: Partial<BookGoal> | null;
   buy_links: BuyLink[] | null;
@@ -260,6 +265,15 @@ export interface SiteSettings {
   /** the writer's own Amazon Associates store tag; empty uses Jollof Pages' */
   amazon_tag?: string;
 }
+
+/** A print edition's cover designed in Jollof Studio: which design, and when it was last sent back. */
+export interface CoverStudioEntry {
+  /** Studio's design id, so the button reopens the same design */
+  design?: string;
+  url?: string;
+  sentAt?: string;
+}
+export type CoverStudio = Partial<Record<"paperback" | "hardcover", CoverStudioEntry>>;
 
 export function bookFormat(b: Pick<Book, "format">): BookFormat {
   return { ...DEFAULT_FORMAT, ...(b.format ?? {}) };

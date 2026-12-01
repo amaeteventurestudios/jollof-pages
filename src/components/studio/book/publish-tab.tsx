@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, ExternalLink, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,8 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Field, Panel } from "./details-tab";
 import { uniqueSlug } from "@/lib/studio";
 import { slugify } from "@/lib/slug";
-import { errorMessage, pb } from "@/lib/pb";
+import { errorMessage, fileUrl, pb } from "@/lib/pb";
+import { checkCoverSheet, checkEbookCover, type CheckResult } from "@/lib/cover-check";
 import { coverGeometry, HARDCOVER, maxPages, MIN_PAGES, getTrim } from "@/lib/kdp";
 import { bookFormat, printEdition, type BuyLink, type Quote } from "@/lib/types";
 import { usePageCount } from "./format-tab";
@@ -253,6 +254,50 @@ function QuotesPanel({
   );
 }
 
+/**
+ * Reads the saved covers the way KDP's uploader would: the ebook picture's size and shape, and
+ * each cover PDF's page size against the sheet this book needs now. Null while reading.
+ */
+function useCoverCheck(file: string | undefined, record: { id: string; collectionId: string }, judge: (f: { kind: "image"; width: number; height: number; type: string; bytes: number } | { kind: "pdf"; width: number; height: number; pages: number; bytes: number }) => CheckResult, deps: unknown[]): CheckResult | null {
+  const key = `${file}|${record.id}|${deps.join(",")}`;
+  const [state, setState] = useState<{ key: string; result: CheckResult } | null>(null);
+  useEffect(() => {
+    if (!file) return;
+    let gone = false;
+    const setResult = (result: CheckResult) => !gone && setState({ key, result });
+    (async () => {
+      const res = await fetch(fileUrl(record, file));
+      if (!res.ok) throw new Error(`Could not read the cover (${res.status}).`);
+      const blob = await res.blob();
+      if (/pdf/i.test(blob.type) || /\.pdf$/i.test(file)) {
+        const { PDFDocument } = await import("pdf-lib");
+        const pdf = await PDFDocument.load(await blob.arrayBuffer(), { updateMetadata: false });
+        const { width, height } = pdf.getPage(0).getSize();
+        return judge({ kind: "pdf", width: width / 72, height: height / 72, pages: pdf.getPageCount(), bytes: blob.size });
+      }
+      const url = URL.createObjectURL(blob);
+      try {
+        const img = await new Promise<HTMLImageElement>((ok, fail) => {
+          const i = new Image();
+          i.onload = () => ok(i);
+          i.onerror = () => fail(new Error("The cover picture could not be read."));
+          i.src = url;
+        });
+        return judge({ kind: "image", width: img.naturalWidth, height: img.naturalHeight, type: blob.type, bytes: blob.size });
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    })()
+      .then(setResult)
+      .catch((e) => setResult({ ok: false, problems: [errorMessage(e)], notes: [] }));
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return file && state?.key === key ? state.result : null;
+}
+
 function KdpChecklist({ ws }: { ws: Workspace }) {
   const { book } = ws;
   const f = bookFormat(book);
@@ -262,20 +307,29 @@ function KdpChecklist({ ws }: { ws: Workspace }) {
   const hard = usePageCount(ws, "hardcover");
   const hc = printEdition(f, "hardcover");
   const hcover = coverGeometry(hc.trim, hard.pages, hc.paper, "hardcover");
-  const items: [boolean, string][] = [
+  const ebookCheck = useCoverCheck(book.cover, book, (f) => (f.kind === "image" ? checkEbookCover(f) : { ok: false, problems: ["An ebook cover must be a picture (JPEG)."], notes: [] }), []);
+  const sheetCheck = (want: typeof cover, edition: string) => (f: Parameters<Parameters<typeof useCoverCheck>[2]>[0]): CheckResult =>
+    f.kind === "pdf"
+      ? checkCoverSheet(f, { width: want.width, height: want.height, spine: want.spine, pageCount: want.pageCount }, edition)
+      : { ok: false, problems: [`KDP takes the ${edition} cover as a PDF. Export it from the Cover tab or send it from Jollof Studio.`], notes: [] };
+  const paperCheck = useCoverCheck(book.cover_full, book, sheetCheck(cover, "paperback"), [cover.width, cover.height]);
+  const hardCheck = useCoverCheck(f.hardcover ? book.cover_hardcover : undefined, book, sheetCheck(hcover, "hardcover"), [hcover.width, hcover.height]);
+  const passed = (file: string | undefined, c: CheckResult | null) => !!file && !!c?.ok;
+  const detail = (file: string | undefined, c: CheckResult | null): string[] | undefined => (!file ? undefined : !c ? ["Checking…"] : [...c.problems, ...c.notes]);
+  const items: [boolean, string, string[]?][] = [
     [!!book.title && !!book.expand?.author?.name, "Title and author name"],
     [!!book.description && book.description.length <= 4000, "Description under 4,000 characters"],
     [(book.keywords ?? []).length > 0 && (book.keywords ?? []).length <= 7, "Search keywords added (Amazon takes up to 7, on the Book details tab)"],
     [(book.categories ?? []).length > 0, "Categories chosen"],
     [ws.chapters.every((c) => c.status === "final"), "Every section marked final"],
     [!estimated && pages >= MIN_PAGES && pages <= max, `Print PDF built, ${MIN_PAGES}–${max} pages`],
-    [!!book.cover, "Ebook cover (front only)"],
-    [!!book.cover_full, `Paperback cover PDF, ${cover.width.toFixed(3)} x ${cover.height.toFixed(3)} in`],
+    [passed(book.cover, ebookCheck), "Ebook cover (front only)", detail(book.cover, ebookCheck)],
+    [passed(book.cover_full, paperCheck), `Paperback cover PDF, ${cover.width.toFixed(3)} x ${cover.height.toFixed(3)} in`, detail(book.cover_full, paperCheck)],
     ...(f.hardcover
       ? ([
           [!hard.estimated && hard.pages >= HARDCOVER.minPages && hard.pages <= HARDCOVER.maxPages, `Hardcover PDF built, ${HARDCOVER.minPages}–${HARDCOVER.maxPages} pages`],
-          [!!book.cover_hardcover, `Hardcover cover PDF, ${hcover.width.toFixed(3)} x ${hcover.height.toFixed(3)} in`],
-        ] as [boolean, string][])
+          [passed(book.cover_hardcover, hardCheck), `Hardcover cover PDF, ${hcover.width.toFixed(3)} x ${hcover.height.toFixed(3)} in`, detail(book.cover_hardcover, hardCheck)],
+        ] as [boolean, string, string[]?][])
       : []),
   ];
   return (
@@ -284,12 +338,17 @@ function KdpChecklist({ ws }: { ws: Workspace }) {
       description="What Amazon asks for when you publish this book on KDP. When every line is ticked, download your files from the Export tab, open your KDP bookshelf, choose Create, and fill it in from here."
     >
       <ul className="grid gap-1.5">
-        {items.map(([ok, label]) => (
-          <li key={label} className="flex items-center gap-2.5 text-sm">
+        {items.map(([ok, label, lines]) => (
+          <li key={label} className="grid grid-cols-[1.25rem_1fr] items-center gap-x-2.5 text-sm">
             <span className={ok ? "grid size-5 place-items-center rounded-full bg-primary text-white" : "grid size-5 place-items-center rounded-full bg-paper-2 text-soft"}>
               {ok ? <Check className="size-3.5" /> : <span className="size-1.5 rounded-full bg-soft" />}
             </span>
             <span className={ok ? "text-ink" : "text-ink-2"}>{label}</span>
+            {lines?.map((line) => (
+              <span key={line} className={ok ? "col-start-2 text-[13px] text-soft" : "col-start-2 text-[13px] text-destructive"}>
+                {line}
+              </span>
+            ))}
           </li>
         ))}
       </ul>
