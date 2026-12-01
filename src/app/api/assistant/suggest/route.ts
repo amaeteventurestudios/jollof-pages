@@ -215,7 +215,12 @@ async function amazonWritten(
     // options that really carry a search come first
     .sort((a, b) => Number(b.found.length > 0) - Number(a.found.length > 0))
     .slice(0, count);
-  if (!items.length) throw new Error("The model didn't return anything that fits. Try again.");
+  if (!items.length)
+    throw new Error(
+      kind === "subtitle" && title.length > 150
+        ? `Your title is ${title.length} characters, which leaves almost no room for a subtitle under KDP's 200-character limit. Try a shorter title first.`
+        : "The model didn't return anything that fits. Try again.",
+    );
   return {
     items: items.map((i) => i.t),
     details: items.map(({ t, found }) =>
