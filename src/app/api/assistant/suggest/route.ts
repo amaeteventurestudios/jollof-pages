@@ -8,6 +8,7 @@ import { plainText } from "@/lib/doc/types";
 import { withoutSuggestions } from "@/lib/doc/suggestions";
 import { SUGGEST, parseList, type SuggestKind } from "@/lib/assistant";
 import type { Book, Chapter } from "@/lib/types";
+import { amazonSearches, keepable, pickFromList } from "@/lib/server/amazon-search";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,6 +20,12 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
  * cover prompts…) from the writer's own model, using the book when there is one and whatever the
  * writer has typed so far.
  */
+/** Short starting words for Amazon's search box, which Amazon then completes with real searches. */
+const KEYWORD_SEEDS =
+  "Using the title, subtitle and description above first, then the manuscript, list 10 short search starts (1 to 3 words each) that a reader looking for this book would begin typing into the Amazon Kindle search box: the problem it solves, the result it promises, who it is for, its topic and its genre. Plain everyday words a shopper would use. No author or brand names.";
+const KEYWORD_PICK =
+  "Choose the 7 searches from that list that best match what this book really delivers and who it is for, the most specific first. Copy each one exactly as written. Skip searches that are another book's title, an author's name, a brand, or about something this book does not cover.";
+
 export async function POST(req: Request) {
   const me = await caller(bearer(req));
   if (!me) return json({ error: "Sign in first." }, 401);
@@ -62,14 +69,14 @@ export async function POST(req: Request) {
   }
   if (!facts.length) return json({ error: "Type a working title or a line about the book first, so there is something to go on." }, 400);
 
-  const system = [
-    "You help authors publish their books in Jollof Pages. You make suggestions the author chooses from.",
-    "Base everything on the book details given. Never invent facts about the author. Match the book's genre and audience.",
-    `Answer with a JSON array of exactly ${spec.count} strings and nothing else: no preamble, no numbering, no markdown.`,
-  ].join(" ");
-  const ask = `${facts.join("\n\n")}\n\n${spec.ask}`;
-  try {
-    const stream = await streamReply(r, system, [{ role: "user", content: ask }], req.signal);
+  const system = (count: number) =>
+    [
+      "You help authors publish their books in Jollof Pages. You make suggestions the author chooses from.",
+      "Base everything on the book details given. Never invent facts about the author. Match the book's genre and audience.",
+      `Answer with a JSON array of exactly ${count} strings and nothing else: no preamble, no numbering, no markdown.`,
+    ].join(" ");
+  const askModel = async (ask: string, count: number) => {
+    const stream = await streamReply(r, system(count), [{ role: "user", content: ask }], req.signal);
     let text = "";
     const reader = stream.getReader();
     for (;;) {
@@ -77,7 +84,24 @@ export async function POST(req: Request) {
       if (done) break;
       text += value;
     }
-    const items = parseList(text, spec.count);
+    return parseList(text, count);
+  };
+  const book = facts.join("\n\n");
+  try {
+    if (b.kind === "keywords") {
+      // keywords come from what shoppers really type into Amazon, not from the model's guesses
+      const seeds = await askModel(`${book}\n\n${KEYWORD_SEEDS}`, 10);
+      const title = facts.find((f) => f.startsWith("Title: "))?.slice(7) ?? "";
+      const searched = keepable(await amazonSearches(seeds, fetch, req.signal), [title]);
+      if (searched.length) {
+        const list = searched.slice(0, 80);
+        const picked = await askModel(`${book}\n\nThese are real searches shoppers typed into Amazon's Kindle and book search:\n${list.map((p) => `- ${p}`).join("\n")}\n\n${KEYWORD_PICK}`, spec.count).catch(() => [] as string[]);
+        const items = pickFromList(picked, list, spec.count);
+        return json({ items, note: `Filled from Amazon’s search box: these are phrases shoppers type into Amazon, chosen from ${list.length} Amazon offered for your title, subtitle and description.` });
+      }
+      return json({ error: "Amazon's search couldn't be reached just now, so there are no real searches to show. Try again in a minute." }, 502);
+    }
+    const items = await askModel(`${book}\n\n${spec.ask}`, spec.count);
     if (!items.length) return json({ error: "The model didn't return any suggestions. Try again." }, 502);
     return json({ items });
   } catch (e) {

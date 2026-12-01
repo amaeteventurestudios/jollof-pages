@@ -7,25 +7,26 @@ import { pb } from "@/lib/pb";
 import { SUGGEST, type SuggestKind } from "@/lib/assistant";
 import { cn } from "@/lib/utils";
 
-type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; kept?: boolean } | { at: "error"; error: string; setup?: boolean };
+type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; kept?: boolean; note?: string } | { at: "error"; error: string; setup?: boolean };
 
 const THINKING = ["Reading your book", "Thinking like a reader", "Trying a few ideas", "Picking the best ones"];
 
 /** Suggestions are kept per book, so a reload or a closed box never means paying for them twice. */
-const keyFor = (bookId: string | undefined, kind: SuggestKind) => (bookId ? `jp-suggest:${bookId}:${kind}` : "");
-function readKept(key: string): { items: string[]; picked: string | null } | null {
+// keywords now come from Amazon's real searches; ":v2" drops lists kept from the old model-only guesses
+const keyFor = (bookId: string | undefined, kind: SuggestKind) => (bookId ? `jp-suggest:${bookId}:${kind}${kind === "keywords" ? ":v2" : ""}` : "");
+function readKept(key: string): { items: string[]; picked: string | null; note?: string } | null {
   if (!key) return null;
   try {
-    const v = JSON.parse(localStorage.getItem(key) || "null") as { items?: string[]; picked?: string | null } | null;
-    return v?.items?.length ? { items: v.items, picked: v.picked ?? null } : null;
+    const v = JSON.parse(localStorage.getItem(key) || "null") as { items?: string[]; picked?: string | null; note?: string } | null;
+    return v?.items?.length ? { items: v.items, picked: v.picked ?? null, note: v.note } : null;
   } catch {
     return null;
   }
 }
-function writeKept(key: string, items: string[], picked: string | null) {
+function writeKept(key: string, items: string[], picked: string | null, note?: string) {
   if (!key) return;
   try {
-    localStorage.setItem(key, JSON.stringify({ items, picked }));
+    localStorage.setItem(key, JSON.stringify({ items, picked, note }));
   } catch {
     // storage full or blocked: suggestions still work, they just aren't kept
   }
@@ -93,7 +94,7 @@ export function AiSuggest({
     const kept = readKept(key);
     if (kept) {
       setPicked(kept.picked);
-      setState({ at: "items", items: kept.items, kept: true });
+      setState({ at: "items", items: kept.items, kept: true, note: kept.note });
     } else ask();
   }
 
@@ -107,11 +108,11 @@ export function AiSuggest({
         headers: { "Content-Type": "application/json", Authorization: pb().authStore.token },
         body: JSON.stringify({ kind, bookId, context: context?.() }),
       });
-      const body = (await res.json().catch(() => ({}))) as { items?: string[]; error?: string; setup?: boolean };
+      const body = (await res.json().catch(() => ({}))) as { items?: string[]; error?: string; setup?: boolean; note?: string };
       if (!res.ok || !body.items) setState({ at: "error", error: body.error || `Request failed (${res.status}).`, setup: body.setup });
       else {
-        writeKept(key, body.items, null);
-        setState({ at: "items", items: body.items });
+        writeKept(key, body.items, null, body.note);
+        setState({ at: "items", items: body.items, note: body.note });
       }
     } catch (e) {
       setState({ at: "error", error: e instanceof Error ? e.message : String(e) });
@@ -121,7 +122,7 @@ export function AiSuggest({
   function use(item: string) {
     onPick(item);
     setPicked(item);
-    if (state.at === "items") writeKept(key, state.items, item);
+    if (state.at === "items") writeKept(key, state.items, item, state.note);
   }
 
   const long = kind === "description" || kind === "cover";
@@ -211,6 +212,7 @@ export function AiSuggest({
             )}
             {state.at === "items" && (
               <>
+                {state.note && <p className="px-1 text-[12px] leading-snug text-soft">{state.note}</p>}
                 {state.items.map((item, i) => {
                   const on = picked === item;
                   return (
