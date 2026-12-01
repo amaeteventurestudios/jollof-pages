@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
-import { PB_URL, fileUrl } from "@/lib/pb";
 import { serverPb } from "@/lib/pb-server";
-import { DEFAULT_OPENROUTER_IMAGE_MODEL, creditsFor, generationFileName, isOpenRouterModel, type Quality, type Target } from "@/lib/cover-ai";
+import { DEFAULT_OPENROUTER_IMAGE_MODEL, isOpenRouterModel, type Quality, type Target } from "@/lib/cover-ai";
 import { bearer } from "@/lib/server/load-book";
-import { addLedger, adminConfigured, adminPb, balance, caller, isFree, withUserLock } from "@/lib/server/credits";
-import { falConfigured, generateImages, mockImages, type GenerateInput } from "@/lib/server/fal";
-import { generateWithOpenRouter } from "@/lib/server/openrouter-images";
+import { adminConfigured, caller } from "@/lib/server/credits";
+import { runCoverJob } from "@/lib/server/cover-generate";
 import { resolve } from "@/lib/server/assistant";
 import type { Book } from "@/lib/types";
 
@@ -30,19 +28,6 @@ interface Body {
   engine?: "credits" | "openrouter";
   /** the OpenRouter image model, e.g. google/gemini-2.5-flash-image */
   model?: string;
-}
-
-/** Fetches a picture from this site's PocketBase and inlines it, so fal.ai never needs to reach the server. */
-async function inlineReference(url: string, token: string): Promise<string | null> {
-  if (!url.startsWith(PB_URL + "/api/files/")) return null;
-  const internal = (process.env.POCKETBASE_INTERNAL_URL || PB_URL).replace(/\/$/, "");
-  const res = await fetch(internal + url.slice(PB_URL.length), { headers: { Authorization: token } });
-  if (!res.ok) return null;
-  const type = res.headers.get("content-type") || "image/png";
-  if (!/^image\/(png|jpeg|webp)/.test(type)) return null;
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > 15 * 1024 * 1024) return null;
-  return `data:${type};base64,${buf.toString("base64")}`;
 }
 
 /** POST: makes 1–4 pictures for a book's cover, spending the writer's credits or using their own OpenRouter key. */
@@ -83,80 +68,7 @@ export async function POST(req: Request) {
     if (!isOpenRouterModel(model)) return NextResponse.json({ error: "That does not look like an OpenRouter model name (vendor/model)." }, { status: 400 });
     openrouter = { key: r.key, model };
   }
-  const test = !openrouter && !falConfigured();
-  const cost = openrouter || isFree(me.email) ? 0 : creditsFor(quality, count);
-  const admin = await adminPb();
-
-  // charge first, under a per-writer lock, and refund if the model fails
-  type Gen = { id: string; collectionId: string };
-  let gens: Gen[];
-  let charge: { id: string } | null = null;
-  try {
-    const started = await withUserLock(me.id, async () => {
-      const have = await balance(me.id);
-      if (have < cost) return { short: have };
-      const created: Gen[] = [];
-      for (let i = 0; i < count; i++) {
-        created.push(
-          await admin.collection("cover_generations").create<Gen>({
-            owner: me.id,
-            book: book.id,
-            prompt,
-            target,
-            quality,
-            aspect,
-            status: "running",
-            credits: cost / count,
-            mock: test,
-          }),
-        );
-      }
-      const row = cost ? await addLedger({ owner: me.id, delta: -cost, reason: "generation", generation: created[0].id, note: `${count} ${quality} picture${count > 1 ? "s" : ""}` }) : null;
-      return { created, row };
-    });
-    if ("short" in started) {
-      return NextResponse.json({ error: `This needs ${cost} credits and you have ${started.short}. Top up to keep going.`, needCredits: cost, credits: started.short }, { status: 402 });
-    }
-    gens = started.created;
-    charge = started.row;
-  } catch (e) {
-    return NextResponse.json({ error: `Could not start: ${e instanceof Error ? e.message : String(e)}` }, { status: 500 });
-  }
-
-  const references: string[] = [];
-  if (b.referenceUrl) {
-    const ref = await inlineReference(b.referenceUrl, me.token).catch(() => null);
-    if (ref) references.push(ref);
-  }
-  const input: GenerateInput = { prompt, aspect, quality, count, references };
-
-  try {
-    const out = openrouter ? await generateWithOpenRouter(input, openrouter.key, openrouter.model) : test ? mockImages(input, palette, book.title) : await generateImages(input);
-    const saved = await Promise.all(
-      gens.map(async (g, i) => {
-        const img = out.images[i];
-        if (!img) {
-          await admin.collection("cover_generations").update(g.id, { status: "failed", error: "The model returned fewer pictures than asked." });
-          return null;
-        }
-        const ext = img.type.includes("svg") ? "svg" : img.type.includes("jpeg") ? "jpg" : img.type.includes("webp") ? "webp" : "png";
-        const fd = new FormData();
-        fd.append("image", new File([img.bytes as BlobPart], generationFileName(book.title, target, ext), { type: img.type }));
-        fd.append("status", "done");
-        fd.append("model", out.model);
-        if (img.width) fd.append("width", String(img.width));
-        if (img.height) fd.append("height", String(img.height));
-        const rec = await admin.collection("cover_generations").update(g.id, fd);
-        return { id: rec.id, url: fileUrl(rec, rec.image), thumb: fileUrl(rec, rec.image, img.type.includes("svg") ? undefined : "480x0"), width: img.width, height: img.height, target, quality, mock: test, prompt, created: rec.created };
-      }),
-    );
-    const missing = saved.filter((s) => !s).length;
-    if (missing && cost) await addLedger({ owner: me.id, delta: (cost / count) * missing, reason: "refund", generation: gens[0].id, note: "Pictures the model did not return" });
-    return NextResponse.json({ images: saved.filter(Boolean), credits: await balance(me.id), charged: cost - (cost / count) * missing, test });
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    await Promise.all(gens.map((g) => admin.collection("cover_generations").update(g.id, { status: "failed", error: message.slice(0, 1900) }).catch(() => undefined)));
-    if (charge && cost) await addLedger({ owner: me.id, delta: cost, reason: "refund", generation: gens[0].id, note: "Generation failed" }).catch(() => undefined);
-    return NextResponse.json({ error: `${message.replace(/fetch failed/, "Could not reach the image service").replace(/\.?$/, ".")}${cost ? " Your credits were returned." : ""}`, credits: await balance(me.id).catch(() => undefined) }, { status: 502 });
-  }
+  const r = await runCoverJob({ writer: me, book, prompt, target, quality, aspect, count, palette, referenceUrl: b.referenceUrl, readToken: me.token, openrouter, source: "desk" });
+  if (!r.ok) return NextResponse.json({ error: r.error, credits: r.credits, ...(r.needCredits ? { needCredits: r.needCredits } : {}) }, { status: r.status });
+  return NextResponse.json({ images: r.images, credits: r.credits, charged: r.charged, test: r.test });
 }

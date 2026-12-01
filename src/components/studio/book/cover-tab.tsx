@@ -19,6 +19,7 @@ import { usePageCount } from "./format-tab";
 import type { Workspace } from "./workspace";
 import { toWebp } from "@/lib/webp";
 import { RefitCover, type RefitResult } from "./refit-cover";
+import { StudioCoverCard } from "./studio-cover-card";
 
 function dataUrlToBlob(url: string): Blob {
   const [head, b64] = url.split(",");
@@ -210,6 +211,8 @@ export function CoverTab({ ws }: { ws: Workspace }) {
             </button>
           ))}
         </div>
+
+        <StudioCoverCard ws={ws} binding={binding} pages={pages} design={design} />
 
         <fieldset>
           <legend className="text-sm font-medium">Layout</legend>
