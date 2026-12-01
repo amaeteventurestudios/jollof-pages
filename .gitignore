@@ -51,3 +51,5 @@ next-env.d.ts
 /dist
 /.assistant
 /local_cache
+.deployed-commit
+.deploy-failed
