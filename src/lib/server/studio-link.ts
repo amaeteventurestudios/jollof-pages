@@ -37,8 +37,11 @@ export function signCoverLink(userId: string, bookId: string): string {
   return `${body}.${b64(createHmac("sha256", k).update(body).digest())}`;
 }
 
+/** How long a cover link works. Desk signs a fresh one every time the writer opens Studio from the book. */
+export const LINK_DAYS = 90;
+
 /** The writer and book a link names, or null when it was not signed by us. */
-export function readCoverLink(link: string | null | undefined): CoverLink | null {
+export function readCoverLink(link: string | null | undefined, now = Date.now()): CoverLink | null {
   const k = key();
   if (!k || !link || link.length > 400) return null;
   const [body, sig] = link.split(".");
@@ -48,6 +51,7 @@ export function readCoverLink(link: string | null | undefined): CoverLink | null
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
   try {
     const v = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as CoverLink;
+    if (typeof v.t !== "number" || now / 1000 - v.t > LINK_DAYS * 86400) return null;
     return typeof v.u === "string" && typeof v.b === "string" && /^[a-z0-9]{15}$/.test(v.u) && /^[a-z0-9]{15}$/.test(v.b) ? v : null;
   } catch {
     return null;
@@ -58,7 +62,7 @@ export function readCoverLink(link: string | null | undefined): CoverLink | null
 export function trustedApp(req: Request): boolean {
   const secret = process.env.APP_ACCESS_SECRET ?? "";
   const given = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!secret || given.length !== secret.length) return false;
+  if (!secret || Buffer.byteLength(given) !== Buffer.byteLength(secret)) return false;
   return timingSafeEqual(Buffer.from(given), Buffer.from(secret));
 }
 

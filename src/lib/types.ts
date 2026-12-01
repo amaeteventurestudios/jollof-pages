@@ -273,7 +273,10 @@ export interface CoverStudioEntry {
   url?: string;
   sentAt?: string;
 }
-export type CoverStudio = Partial<Record<"paperback" | "hardcover", CoverStudioEntry>>;
+export type CoverStudio = Partial<Record<"paperback" | "hardcover", CoverStudioEntry>> & {
+  /** the Jollof Studio account the current cover link works for (set by Desk on first use) */
+  studioUser?: string;
+};
 
 export function bookFormat(b: Pick<Book, "format">): BookFormat {
   return { ...DEFAULT_FORMAT, ...(b.format ?? {}) };
