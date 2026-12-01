@@ -22,7 +22,7 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
  */
 /** Short starting words for Amazon's search box, which Amazon then completes with real searches. */
 const KEYWORD_SEEDS =
-  "List 10 short search starts (1 to 3 words each) that a reader looking for a book like this would begin typing into the Amazon Kindle search box: the problem, the outcome, the audience, the topic and the genre. Plain everyday words a shopper would use, not phrases from the book. No author or brand names.";
+  "Using the title, subtitle and description above first, then the manuscript, list 10 short search starts (1 to 3 words each) that a reader looking for this book would begin typing into the Amazon Kindle search box: the problem it solves, the result it promises, who it is for, its topic and its genre. Plain everyday words a shopper would use. No author or brand names.";
 const KEYWORD_PICK =
   "Choose the 7 searches from that list that best match what this book really delivers and who it is for, the most specific first. Copy each one exactly as written. Skip searches that are another book's title, an author's name, a brand, or about something this book does not cover.";
 
@@ -97,7 +97,7 @@ export async function POST(req: Request) {
         const list = searched.slice(0, 80);
         const picked = await askModel(`${book}\n\nThese are real searches shoppers typed into Amazon's Kindle and book search:\n${list.map((p) => `- ${p}`).join("\n")}\n\n${KEYWORD_PICK}`, spec.count).catch(() => [] as string[]);
         const items = pickFromList(picked, list, spec.count);
-        return json({ items, note: `From Amazon’s own search suggestions, the phrases shoppers type into its search box. The AI picked these for your book from ${list.length} that Amazon offered.` });
+        return json({ items, note: `Filled from Amazon’s search box: these are phrases shoppers type into Amazon, chosen from ${list.length} Amazon offered for your title, subtitle and description.` });
       }
       return json({ error: "Amazon's search couldn't be reached just now, so there are no real searches to show. Try again in a minute." }, 502);
     }

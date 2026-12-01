@@ -133,7 +133,7 @@ export function AiSuggest({
         type="button"
         onClick={() => (open ? setState({ at: "idle" }) : openBox())}
         aria-expanded={open}
-        title={kind === "keywords" ? "Suggest keywords from the searches people really type into Amazon" : `Suggest ${what} with AI`}
+        title={`Suggest ${what} with AI`}
         className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-primary hover:bg-primary-soft [&_svg]:size-3.5"
       >
         {state.at === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}

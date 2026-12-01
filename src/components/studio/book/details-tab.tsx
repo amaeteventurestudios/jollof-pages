@@ -10,6 +10,7 @@ import { errorMessage, fileUrl, pb } from "@/lib/pb";
 import { BOOK_STATUSES, type Author, type Book, type BookStatus } from "@/lib/types";
 import type { Workspace } from "./workspace";
 import { AiSuggest } from "../ai-suggest";
+import { AmazonKeywords } from "../amazon-keywords";
 import { toWebp } from "@/lib/webp";
 import { TranslatePanel } from "./translate-panel";
 import { LANGUAGES } from "@/lib/translate";
@@ -176,20 +177,7 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
         >
           <div className="-mb-2 flex items-center justify-between gap-2">
             <span className="text-sm font-medium">Keywords</span>
-            <AiSuggest
-              kind="keywords"
-              label="Suggest (what people type into Amazon)"
-              bookId={book.id}
-              context={typed}
-              onPick={(v) => {
-                const i = d.keywords.findIndex((k) => !k.trim());
-                pick(
-                  "keywords",
-                  d.keywords.map((x, j) => (j === (i < 0 ? 6 : i) ? v : x)),
-                );
-              }}
-              onPickAll={(items) => pick("keywords", [...items, "", "", "", "", "", "", ""].slice(0, 7))}
-            />
+            <AmazonKeywords bookId={book.id} context={typed} current={d.keywords} onFill={(items) => pick("keywords", items)} />
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             {d.keywords.map((k, i) => (
