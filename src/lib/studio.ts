@@ -72,17 +72,35 @@ export async function ensureAuthor(id?: string): Promise<Author> {
 }
 
 export async function uniqueSlug(collection: string, base: string, exceptId?: string): Promise<string> {
-  let slug = base || "item";
-  for (let i = 2; i < 50; i++) {
-    const hits = await pb()
-      .collection(collection)
-      // addresses are unique per account: other authors may use the same one on their own sites
-      .getList(1, 1, { filter: pb().filter("owner = {:u} && slug = {:s}" + (exceptId ? " && id != {:id}" : ""), { u: userId(), s: slug, id: exceptId ?? "" }) })
-      .catch(() => ({ totalItems: 0 }));
-    if (!hits.totalItems) return slug;
-    slug = `${base}-${i}`;
-  }
+  base = base || "item";
+  // one look-up for the base and its numbered copies, not one round trip per number tried
+  const taken = await pb()
+    .collection(collection)
+    // addresses are unique per account: other authors may use the same one on their own sites
+    .getList(1, 500, {
+      filter: pb().filter("owner = {:u} && (slug = {:s} || slug ~ {:p})" + (exceptId ? " && id != {:id}" : ""), { u: userId(), s: base, p: `${base}-%`, id: exceptId ?? "" }),
+      fields: "slug",
+      skipTotal: true,
+    })
+    .then((r) => new Set(r.items.map((i) => String(i.slug))))
+    .catch(() => new Set<string>());
+  if (!taken.has(base)) return base;
+  for (let i = 2; i < 1000; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
   return `${base}-${Date.now().toString(36)}`;
+}
+
+/** Runs `fn` over `items` with at most `limit` running at once. Results keep the order of `items`. */
+export async function inPool<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 export async function getSiteSettings(): Promise<SiteSettings | null> {
@@ -95,12 +113,14 @@ export async function getSiteSettings(): Promise<SiteSettings | null> {
 
 export async function createBook(input: { title: string; subtitle?: string; author?: string; withStarter?: boolean; pitch?: string; newAuthorName?: string }): Promise<Book> {
   const fresh = input.newAuthorName?.trim();
-  const author = fresh
-    ? await pb()
-        .collection("authors")
-        .create<Author>({ owner: userId(), name: fresh, slug: await uniqueSlug("authors", slugify(fresh)) })
-    : await ensureAuthor(input.author);
-  const site = await getSiteSettings().catch(() => null);
+  // the pen name, the site's imprint and a free address are independent: ask for them together
+  const [author, site, slug] = await Promise.all([
+    fresh
+      ? uniqueSlug("authors", slugify(fresh)).then((s) => pb().collection("authors").create<Author>({ owner: userId(), name: fresh, slug: s }))
+      : ensureAuthor(input.author),
+    getSiteSettings().catch(() => null),
+    uniqueSlug("books", slugify(input.title)),
+  ]);
   const book = await pb()
     .collection("books")
     .create<Book>({
@@ -108,7 +128,7 @@ export async function createBook(input: { title: string; subtitle?: string; auth
       title: input.title,
       subtitle: input.subtitle ?? "",
       pitch: input.pitch ?? "",
-      slug: await uniqueSlug("books", slugify(input.title)),
+      slug,
       author: author.id,
       status: "drafting",
       language: "en",
@@ -124,10 +144,8 @@ export async function createBook(input: { title: string; subtitle?: string; auth
     });
   if (input.withStarter !== false) {
     const counters: Record<Section, number> = { front: 0, body: 0, back: 0 };
-    for (const el of STARTER_ELEMENTS) {
-      const kind = elementKind(el.kind);
-      await createChapter(book, { kind: el.kind, title: el.title, order: counters[kind.section]++, authorBio: author.bio, authorName: author.name });
-    }
+    const planned = STARTER_ELEMENTS.map((el) => ({ el, order: counters[elementKind(el.kind).section]++ }));
+    await inPool(planned, 6, ({ el, order }) => createChapter(book, { kind: el.kind, title: el.title, order, authorBio: author.bio, authorName: author.name }));
   }
   return book;
 }
