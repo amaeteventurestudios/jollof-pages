@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
+import { Check, Copy, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import { pb } from "@/lib/pb";
 import { SUGGEST, type SuggestKind } from "@/lib/assistant";
 import { cn } from "@/lib/utils";
@@ -60,7 +60,9 @@ export function AiSuggest({
   const [state, setState] = useState<State>({ at: "idle" });
   const [picked, setPicked] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [copied, setCopied] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
   const open = state.at !== "idle";
   const key = keyFor(bookId, kind);
 
@@ -74,6 +76,11 @@ export function AiSuggest({
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", esc);
     };
+  }, [open]);
+
+  // bring the whole box into view when it opens near the bottom of the screen
+  useEffect(() => {
+    if (open) pop.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [open]);
 
   useEffect(() => {
@@ -133,10 +140,11 @@ export function AiSuggest({
       </button>
       {open && (
         <div
+          ref={pop}
           role="dialog"
           aria-label={`Suggested ${what}`}
           className={cn(
-            "jp-pop absolute top-full z-40 mt-2 grid max-h-[32rem] overflow-hidden rounded-xl border border-border bg-popover text-sm text-ink shadow-2xl",
+            "jp-pop absolute top-full z-40 mt-2 flex max-h-[min(32rem,70vh)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-sm text-ink shadow-2xl",
             long ? "w-[min(36rem,calc(100vw-2rem))]" : "w-[min(24rem,calc(100vw-2rem))]",
             align === "right" ? "right-0" : "left-0",
           )}
@@ -150,7 +158,7 @@ export function AiSuggest({
             @keyframes jp-sh { to { background-position: -200% 0 } }
             @media (prefers-reduced-motion: reduce) { .jp-pop, .jp-card, .jp-shimmer { animation: none } }
           `}</style>
-          <div className="flex items-center gap-2 border-b border-border bg-gradient-to-r from-primary-soft to-transparent px-4 py-3">
+          <div className="flex shrink-0 items-center gap-2 border-b border-border bg-gradient-to-r from-primary-soft to-transparent px-4 py-3">
             <span className="grid size-7 place-items-center rounded-full bg-primary text-primary-foreground">
               <Sparkles className="size-3.5" aria-hidden />
             </span>
@@ -181,7 +189,8 @@ export function AiSuggest({
               <X className="size-4" />
             </button>
           </div>
-          <div className="grid gap-2.5 overflow-y-auto p-3">
+          {/* min-h-0 lets the list shrink below its content so it, not the page, scrolls */}
+          <div className="grid min-h-0 flex-1 content-start gap-2.5 overflow-y-auto overscroll-contain p-3">
             {state.at === "loading" &&
               Array.from({ length: long ? 2 : 4 }, (_, i) => (
                 <div key={i} className="grid gap-2 rounded-lg border border-border p-3" style={{ opacity: 1 - i * 0.18 }}>
@@ -214,23 +223,43 @@ export function AiSuggest({
                       )}
                       style={{ animationDelay: `${i * 60}ms` }}
                     >
-                      <p className={cn("min-w-0 text-[14px] leading-relaxed text-ink", long && "whitespace-pre-line")}>{item}</p>
-                      <button
-                        type="button"
-                        onClick={() => use(item)}
-                        className={cn(
-                          "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 justify-self-end rounded-md px-3 text-[12.5px] font-semibold transition-colors",
-                          on ? "bg-primary text-primary-foreground" : "border border-primary/50 text-primary hover:bg-primary hover:text-primary-foreground",
-                        )}
-                      >
-                        {on ? (
-                          <>
-                            <Check className="size-3.5" /> Using this
-                          </>
-                        ) : (
-                          "Use this"
-                        )}
-                      </button>
+                      <p className={cn("min-w-0 cursor-text text-[14px] leading-relaxed text-ink select-text", long && "whitespace-pre-line")}>{item}</p>
+                      <div className="flex shrink-0 items-center gap-1.5 justify-self-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigator.clipboard?.writeText(item).then(
+                              () => {
+                                setCopied(item);
+                                setTimeout(() => setCopied((c) => (c === item ? null : c)), 1600);
+                              },
+                              () => {},
+                            )
+                          }
+                          title="Copy this idea"
+                          aria-label="Copy this idea"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-[12.5px] font-medium text-ink-2 hover:border-primary/50 hover:text-primary"
+                        >
+                          {copied === item ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                          {long && (copied === item ? "Copied" : "Copy")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => use(item)}
+                          className={cn(
+                            "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 text-[12.5px] font-semibold transition-colors",
+                            on ? "bg-primary text-primary-foreground" : "border border-primary/50 text-primary hover:bg-primary hover:text-primary-foreground",
+                          )}
+                        >
+                          {on ? (
+                            <>
+                              <Check className="size-3.5" /> Using this
+                            </>
+                          ) : (
+                            "Use this"
+                          )}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -249,7 +278,7 @@ export function AiSuggest({
               </>
             )}
           </div>
-          {state.at === "items" && <p className="border-t border-border px-4 py-2 text-[12px] text-soft">These ideas stay here for this book. You can still edit what you use.</p>}
+          {state.at === "items" && <p className="shrink-0 border-t border-border px-4 py-2 text-[12px] text-soft">These ideas stay here for this book. You can still edit what you use.</p>}
         </div>
       )}
     </div>

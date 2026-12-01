@@ -20,7 +20,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input, Textarea } from "@/components/ui/input";
 import { AiSuggest } from "@/components/studio/ai-suggest";
 import { Label } from "@/components/ui/label";
-import { createBook, createBoxSet, createChapter, deleteBooksForever, listAuthors, listBooks, listSharedBooks, listTrashedBooks, loadLogs, restoreBooks, TRASH_DAYS, trashBooks, userId } from "@/lib/studio";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { createBook, createBoxSet, createChapter, inPool, deleteBooksForever, listAuthors, listBooks, listSharedBooks, listTrashedBooks, loadLogs, restoreBooks, TRASH_DAYS, trashBooks, userId } from "@/lib/studio";
 import { isCollaboratorOnly } from "@/components/studio/auth-gate";
 import { ROLE_INFO, roleOf } from "@/lib/collab";
 import { BOOK_STATUSES, bookGoal, type Author, type Book, type Section, type WritingLog } from "@/lib/types";
@@ -28,6 +29,7 @@ import { fmt, lastDays, streak, wordsByDay } from "@/lib/progress";
 import { today } from "@/lib/slug";
 import { errorMessage, fileUrl, pb } from "@/lib/pb";
 import { IMPORT_ACCEPT, IMPORT_EXT } from "@/lib/import/formats";
+import type { ImportedElement } from "@/lib/import/docx";
 import { TUTORIALS, loadDone } from "@/lib/tutorials";
 import { cn } from "@/lib/utils";
 import { languageName } from "@/lib/translate";
@@ -594,6 +596,8 @@ function NewBookDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const [authors, setAuthors] = useState<Author[]>([]);
   const [author, setAuthor] = useState("");
   const [penName, setPenName] = useState("");
+  const [tab, setTab] = useState<"fresh" | "import">("fresh");
+  const [importing, setImporting] = useState(false);
   const newName = !authors.length || author === NEW_PEN;
   const newBookContext = () => ({ "About the book": idea, "Working title": title, Subtitle: subtitle });
   useEffect(() => {
@@ -603,96 +607,111 @@ function NewBookDialog({ open, onClose }: { open: boolean; onClose: () => void }
         .catch(() => {});
   }, [open]);
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={open} onOpenChange={(o) => !o && !importing && onClose()}>
       <DialogContent>
-        <form
-          className="grid gap-4"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            setError("");
-            try {
-              const book = await createBook({
-                title: title.trim(),
-                subtitle: subtitle.trim(),
-                pitch: idea.trim().slice(0, 300),
-                author: newName ? undefined : author || undefined,
-                newAuthorName: newName ? penName : undefined,
-                withStarter: starter,
-              });
-              router.push(`/desk/books/${book.id}`);
-            } catch (err) {
-              setError(errorMessage(err));
-              setBusy(false);
-            }
-          }}
-        >
-          <DialogTitle>New book</DialogTitle>
-          <DialogDescription>You can change all of this later.</DialogDescription>
-          <div className="grid gap-1.5">
-            <Label htmlFor="nb-idea">What is it about?</Label>
-            <Textarea
-              id="nb-idea"
-              rows={3}
-              autoFocus
-              value={idea}
-              maxLength={1000}
-              onChange={(e) => setIdea(e.target.value)}
-              placeholder="A line or two about the book, its readers and genre. Optional, but it helps the AI suggest a title."
-            />
-          </div>
-          <div className="grid gap-1.5">
-            <div className="-my-1 flex items-center justify-between gap-2">
-              <Label htmlFor="nb-title">Title</Label>
-              <AiSuggest kind="title" context={newBookContext} onPick={setTitle} />
-            </div>
-            <Input id="nb-title" required value={title} onChange={(e) => setTitle(e.target.value)} />
-          </div>
-          <div className="grid gap-1.5">
-            <div className="-my-1 flex items-center justify-between gap-2">
-              <Label htmlFor="nb-sub">Subtitle</Label>
-              <AiSuggest kind="subtitle" context={newBookContext} onPick={setSubtitle} />
-            </div>
-            <Input id="nb-sub" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} />
-          </div>
-          <div className="grid gap-1.5">
-            <div className="-my-1 flex items-center justify-between gap-2">
-              <Label htmlFor={newName ? "nb-pen" : "nb-author"}>Pen name</Label>
-              <AiSuggest
-                kind="penname"
-                context={newBookContext}
-                onPick={(v) => {
-                  setAuthor(NEW_PEN);
-                  setPenName(v);
-                }}
-              />
-            </div>
-            {authors.length > 0 && (
-              <select id="nb-author" value={author || authors[0].id} onChange={(e) => setAuthor(e.target.value)} className="h-9 rounded-md border border-input bg-card px-3 text-sm">
-                {authors.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-                <option value={NEW_PEN}>New pen name…</option>
-              </select>
-            )}
-            {newName && <Input id="nb-pen" value={penName} maxLength={120} onChange={(e) => setPenName(e.target.value)} placeholder="The name on the cover" />}
-          </div>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={starter} onChange={(e) => setStarter(e.target.checked)} />
-            <span>Add title page, copyright, dedication, contents, introduction, a first chapter, acknowledgments and about the author.</span>
-          </label>
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !title.trim()}>
-              {busy ? "Creating…" : "Create book"}
-            </Button>
-          </div>
-        </form>
+        <DialogTitle>New book</DialogTitle>
+        <Tabs value={tab} onValueChange={(v) => !importing && setTab(v as "fresh" | "import")}>
+          <TabsList>
+            <TabsTrigger value="fresh">
+              <Plus className="mr-1.5 size-4" /> Start from scratch
+            </TabsTrigger>
+            <TabsTrigger value="import">
+              <FileUp className="mr-1.5 size-4" /> Import a manuscript
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="import">
+            <ImportForm onClose={onClose} onBusy={setImporting} />
+          </TabsContent>
+          <TabsContent value="fresh">
+            <form
+              className="grid gap-4"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusy(true);
+                setError("");
+                try {
+                  const book = await createBook({
+                    title: title.trim(),
+                    subtitle: subtitle.trim(),
+                    pitch: idea.trim().slice(0, 300),
+                    author: newName ? undefined : author || undefined,
+                    newAuthorName: newName ? penName : undefined,
+                    withStarter: starter,
+                  });
+                  router.push(`/desk/books/${book.id}`);
+                } catch (err) {
+                  setError(errorMessage(err));
+                  setBusy(false);
+                }
+              }}
+            >
+              <DialogDescription>You can change all of this later. Already written it? Use Import a manuscript above.</DialogDescription>
+              <div className="grid gap-1.5">
+                <Label htmlFor="nb-idea">What is it about?</Label>
+                <Textarea
+                  id="nb-idea"
+                  rows={3}
+                  autoFocus
+                  value={idea}
+                  maxLength={1000}
+                  onChange={(e) => setIdea(e.target.value)}
+                  placeholder="A line or two about the book, its readers and genre. Optional, but it helps the AI suggest a title."
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <div className="-my-1 flex items-center justify-between gap-2">
+                  <Label htmlFor="nb-title">Title</Label>
+                  <AiSuggest kind="title" context={newBookContext} onPick={setTitle} />
+                </div>
+                <Input id="nb-title" required value={title} onChange={(e) => setTitle(e.target.value)} />
+              </div>
+              <div className="grid gap-1.5">
+                <div className="-my-1 flex items-center justify-between gap-2">
+                  <Label htmlFor="nb-sub">Subtitle</Label>
+                  <AiSuggest kind="subtitle" context={newBookContext} onPick={setSubtitle} />
+                </div>
+                <Input id="nb-sub" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} />
+              </div>
+              <div className="grid gap-1.5">
+                <div className="-my-1 flex items-center justify-between gap-2">
+                  <Label htmlFor={newName ? "nb-pen" : "nb-author"}>Pen name</Label>
+                  <AiSuggest
+                    kind="penname"
+                    context={newBookContext}
+                    onPick={(v) => {
+                      setAuthor(NEW_PEN);
+                      setPenName(v);
+                    }}
+                  />
+                </div>
+                {authors.length > 0 && (
+                  <select id="nb-author" value={author || authors[0].id} onChange={(e) => setAuthor(e.target.value)} className="h-9 rounded-md border border-input bg-card px-3 text-sm">
+                    {authors.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                    <option value={NEW_PEN}>New pen name…</option>
+                  </select>
+                )}
+                {newName && <Input id="nb-pen" value={penName} maxLength={120} onChange={(e) => setPenName(e.target.value)} placeholder="The name on the cover" />}
+              </div>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-1" checked={starter} onChange={(e) => setStarter(e.target.checked)} />
+                <span>Add title page, copyright, dedication, contents, introduction, a first chapter, acknowledgments and about the author.</span>
+              </label>
+              {error && <p className="text-sm text-destructive">{error}</p>}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy || !title.trim()}>
+                  {busy ? "Creating…" : "Create book"}
+                </Button>
+              </div>
+            </form>
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   );
@@ -824,11 +843,76 @@ function BoxSetDialog({ open, books, onClose }: { open: boolean; books: Book[]; 
 const COOKING = ["Washing the rice", "Blending the peppers", "Frying the tomato stew", "Stirring in the rice", "Letting it steam", "Adding the chicken", "Frying the plantain", "Plating up"];
 
 function ImportDialog({ open, onClose, dropped }: { open: boolean; onClose: () => void; dropped?: File | null }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent>
+        <DialogTitle>Bring in a manuscript</DialogTitle>
+        <ImportForm dropped={dropped} onClose={onClose} onBusy={setBusy} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** "my-book_final-v2.md" -> "My book final v2": a readable starting title from a file name. */
+function titleFromFileName(name: string): string {
+  const t = name
+    .replace(IMPORT_EXT, "")
+    .replace(/-[A-Za-z0-9]{8,}$/, "")
+    .replace(/[-_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t ? t[0].toUpperCase() + t.slice(1) : "";
+}
+
+/**
+ * Saves a manuscript as a new book. The file is read while the book record is created, and the
+ * chapters go up six at a time, so a 30-chapter book is a handful of round trips, not thirty.
+ */
+async function importManuscript(file: File, title: string, onStep: (status: string, done: number, total: number) => void): Promise<Book> {
+  onStep("Reading the manuscript…", 0, 1);
+  const bookP = createBook({ title: title.trim() || titleFromFileName(file.name) || "Imported manuscript", withStarter: false });
+  bookP.catch(() => {}); // a failure is reported where it is awaited
+  const { fileToElements } = await import("@/lib/import/formats");
+  // pictures inside the manuscript belong to the book, so they wait for it
+  const elements = await fileToElements(file, async (blob, type) => {
+    const book = await bookP;
+    const rec = await pb()
+      .collection("assets")
+      .create({ owner: userId(), book: book.id, file: new File([blob], `image.${type.split("/")[1]?.replace("+xml", "") || "png"}`, { type }) });
+    return fileUrl(rec, rec.file);
+  });
+  const book = await bookP;
+  const has = (kind: string) => elements.some((el) => el.kind === kind);
+  // a title page, copyright and contents only where the manuscript did not bring its own
+  const planned: (Pick<ImportedElement, "kind" | "section" | "title"> & { content?: ImportedElement["content"] })[] = [];
+  if (!has("title_page")) planned.push({ kind: "title_page", title: "Title page", section: "front" });
+  if (!has("copyright")) planned.push({ kind: "copyright", title: "Copyright", section: "front" });
+  if (!has("contents")) planned.push({ kind: "contents", title: "Contents", section: "front" });
+  planned.push(...elements);
+  const counters: Record<Section, number> = { front: 0, body: 0, back: 0 };
+  const jobs = planned.map((el) => ({ el, order: counters[el.section]++ }));
+  let done = 0;
+  onStep(`Saving ${jobs.length} chapters…`, 0, jobs.length);
+  await inPool(jobs, 6, async ({ el, order }) => {
+    await createChapter(book, { kind: el.kind, title: el.title, order, content: el.content });
+    done++;
+    onStep(`${el.title || "Untitled"} · ${done} of ${jobs.length}`, done, jobs.length);
+  });
+  return book;
+}
+
+/** The manuscript drop zone and its import, shared by Import a manuscript and the New book dialog. */
+function ImportForm({ onClose, onBusy, dropped }: { onClose: () => void; onBusy?: (busy: boolean) => void; dropped?: File | null }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [status, setStatus] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
+  const setBusy = (b: boolean) => {
+    setBusyState(b);
+    onBusy?.(b);
+  };
   const [over, setOver] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
@@ -839,7 +923,7 @@ function ImportDialog({ open, onClose, dropped }: { open: boolean; onClose: () =
     }
     setStatus("");
     setFile(f);
-    if (f) setTitle((t) => t || f.name.replace(IMPORT_EXT, "").replace(/-[A-Za-z0-9]{8,}$/, ""));
+    if (f) setTitle((t) => t || titleFromFileName(f.name));
   }, []);
   // a file dropped anywhere on Your books arrives here
   const [taken, setTaken] = useState<File | null>(null);
@@ -848,123 +932,101 @@ function ImportDialog({ open, onClose, dropped }: { open: boolean; onClose: () =
     choose(dropped);
   }
 
-  const fraction = progress && progress.total ? progress.done / progress.total : busy ? 0.05 : file ? 1 : 0.35;
+  const fraction = progress && progress.total ? progress.done / progress.total : 0.05;
   const line = COOKING[Math.min(COOKING.length - 1, Math.floor(fraction * COOKING.length))];
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent>
-        <form
-          className="grid gap-4"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!file) return;
-            setBusy(true);
-            setProgress(null);
-            try {
-              setStatus("Creating the book…");
-              const book = await createBook({ title: title.trim() || file.name.replace(IMPORT_EXT, ""), withStarter: false });
-              setStatus("Reading the manuscript…");
-              const elements = await (
-                await import("@/lib/import/formats")
-              ).fileToElements(file, async (blob, type) => {
-                const rec = await pb()
-                  .collection("assets")
-                  .create({ owner: userId(), book: book.id, file: new File([blob], `image.${type.split("/")[1]?.replace("+xml", "") || "png"}`, { type }) });
-                return fileUrl(rec, rec.file);
-              });
-              const counters: Record<Section, number> = { front: 0, body: 0, back: 0 };
-              await createChapter(book, { kind: "title_page", title: "Title page", order: counters.front++ });
-              await createChapter(book, { kind: "copyright", title: "Copyright", order: counters.front++ });
-              if (!elements.some((el) => el.kind === "contents")) await createChapter(book, { kind: "contents", title: "Contents", order: counters.front++ });
-              for (const [i, el] of elements.entries()) {
-                setProgress({ done: i, total: elements.length });
-                setStatus(`${el.title || "Untitled"} · ${i + 1} of ${elements.length}`);
-                await createChapter(book, { kind: el.kind, title: el.title, order: counters[el.section]++, content: el.content });
-              }
-              setProgress({ done: elements.length, total: elements.length });
-              setStatus("Served. Opening your book…");
-              router.push(`/desk/books/${book.id}`);
-            } catch (err) {
-              setStatus(`Import failed: ${errorMessage(err)}`);
-              setProgress(null);
-              setBusy(false);
-            }
-          }}
-        >
-          <DialogTitle>Bring in a manuscript</DialogTitle>
-          <DialogDescription>
-            Word, Markdown (such as one written with ChatGPT), EPUB (from Atticus, Vellum or anywhere else), RTF, OpenDocument, web page or plain text. Each top heading becomes its own chapter, and
-            sections like Introduction and Acknowledgments go to the front or back of the book.
-          </DialogDescription>
-          <label
-            htmlFor="imp-file"
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (!busy) setOver(true);
-            }}
-            onDragLeave={() => setOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setOver(false);
-              if (!busy) choose(e.dataTransfer.files?.[0] ?? null);
-            }}
-            className={cn(
-              "import-drop grid cursor-pointer justify-items-center gap-1 border-2 border-dashed px-4 pt-2 pb-4 text-center transition-colors",
-              over ? "border-primary bg-primary-soft" : file ? "border-primary/50 bg-card" : "border-border bg-card hover:border-primary/60",
-              busy && "pointer-events-none",
-            )}
-          >
-            <JollofPlate fill={fraction} hot={over || busy} className="h-40 w-auto" />
-            {busy ? (
-              <>
-                <span className="text-lg font-semibold text-ink" aria-live="polite">
-                  {line}…
-                </span>
-                <span className="w-full max-w-sm truncate text-sm text-soft" role="status">
-                  {status}
-                </span>
-                <span className="mt-1 h-1.5 w-full max-w-sm overflow-hidden bg-border">
-                  <span className="block h-full bg-primary transition-[width] duration-300" style={{ width: `${Math.round(Math.max(0.04, fraction) * 100)}%` }} />
-                </span>
-              </>
-            ) : file ? (
-              <>
-                <span className="text-lg font-semibold text-ink">{file.name}</span>
-                <span className="text-sm text-soft">Ready to cook. Drop another file or click to change it.</span>
-              </>
-            ) : (
-              <>
-                <span className="text-lg font-semibold text-ink">{over ? "Let it go, we'll take it from here" : "Drop your manuscript here"}</span>
-                <span className="text-sm text-soft">
-                  or <span className="font-medium text-primary underline underline-offset-4">choose a file</span> (.docx, .md, .epub, .rtf, .odt, .html or .txt)
-                </span>
-              </>
-            )}
-            <input id="imp-file" type="file" className="sr-only" accept={IMPORT_ACCEPT} disabled={busy} onChange={(e) => choose(e.target.files?.[0] ?? null)} />
-          </label>
-          <div className="grid gap-1.5">
-            <Label htmlFor="imp-title">Book title</Label>
-            <Input id="imp-title" value={title} onChange={(e) => setTitle(e.target.value)} disabled={busy} />
-          </div>
-          {status && !busy && (
-            <p className="text-sm text-soft" role="status">
+    <form
+      className="grid gap-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!file) return;
+        setBusy(true);
+        setProgress(null);
+        try {
+          const book = await importManuscript(file, title, (s, done, total) => {
+            setStatus(s);
+            setProgress({ done, total });
+          });
+          setStatus("Served. Opening your book…");
+          router.push(`/desk/books/${book.id}`);
+        } catch (err) {
+          setStatus(`Import failed: ${errorMessage(err)}`);
+          setProgress(null);
+          setBusy(false);
+        }
+      }}
+    >
+      <DialogDescription>
+        Word, Markdown (such as one written with ChatGPT), EPUB (from Atticus, Vellum or anywhere else), RTF, OpenDocument, web page or plain text. Each top heading becomes its own chapter, and sections
+        like Introduction and Acknowledgments go to the front or back of the book.
+      </DialogDescription>
+      <label
+        htmlFor="imp-file"
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!busy) setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOver(false);
+          if (!busy) choose(e.dataTransfer.files?.[0] ?? null);
+        }}
+        className={cn(
+          "import-drop grid cursor-pointer justify-items-center gap-1 border-2 border-dashed px-4 pt-2 pb-4 text-center transition-colors",
+          over ? "border-primary bg-primary-soft" : file ? "border-primary/50 bg-card" : "border-border bg-card hover:border-primary/60",
+          busy && "pointer-events-none",
+        )}
+      >
+        <JollofPlate fill={busy ? fraction : 1} hot={over || busy} className="h-40 w-auto" />
+        {busy ? (
+          <>
+            <span className="text-lg font-semibold text-ink" aria-live="polite">
+              {line}…
+            </span>
+            <span className="w-full max-w-sm truncate text-sm text-soft" role="status">
               {status}
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !file}>
-              {busy ? "Cooking…" : "Import"}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+            </span>
+            <span className="mt-1 h-1.5 w-full max-w-sm overflow-hidden bg-border">
+              <span className="block h-full bg-primary transition-[width] duration-300" style={{ width: `${Math.round(Math.max(0.04, fraction) * 100)}%` }} />
+            </span>
+          </>
+        ) : file ? (
+          <>
+            <span className="text-lg font-semibold text-ink">{file.name}</span>
+            <span className="text-sm text-soft">Ready to cook. Drop another file or click to change it.</span>
+          </>
+        ) : (
+          <>
+            <span className="text-lg font-semibold text-ink">{over ? "Let it go, we'll take it from here" : "Drop your manuscript here"}</span>
+            <span className="text-sm text-soft">
+              or <span className="font-medium text-primary underline underline-offset-4">choose a file</span> (.docx, .md, .epub, .rtf, .odt, .html or .txt)
+            </span>
+          </>
+        )}
+        <input id="imp-file" type="file" className="sr-only" accept={IMPORT_ACCEPT} disabled={busy} onChange={(e) => choose(e.target.files?.[0] ?? null)} />
+      </label>
+      <div className="grid gap-1.5">
+        <Label htmlFor="imp-title">Book title</Label>
+        <Input id="imp-title" value={title} onChange={(e) => setTitle(e.target.value)} disabled={busy} />
+      </div>
+      {status && !busy && (
+        <p className="text-sm text-soft" role="status">
+          {status}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy || !file}>
+          {busy ? "Cooking…" : "Import"}
+        </Button>
+      </div>
+    </form>
   );
 }
 
