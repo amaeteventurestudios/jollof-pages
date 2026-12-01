@@ -109,8 +109,9 @@ export const SUGGEST: Record<SuggestKind, { label: string; count: number; ask: s
     ask: "Suggest 5 Amazon Kindle Store or Books categories where this book honestly fits AND a new book from an unknown author could reach the top 100 with a handful of sales in its first days. Prefer narrow sub-categories three or four levels deep over big broad ones (avoid top-level categories like 'Self-Help' or 'Christian Living' on their own). Write each as a full path like 'Religion & Spirituality > Christianity > Christian Living > Business', easiest to rank in first. Only real Amazon categories.",
   },
   cover: {
-    label: "cover ideas",
+    label: "cover",
     count: 3,
+    // the real ask is written per style and side by coverIdeasAsk in cover-ai.ts
     ask: "Suggest 3 different ideas for the front cover picture. In one or two sentences each, describe the scene or subject, the mood and the composition, the way a cover designer would brief an illustrator. No text or lettering in the picture.",
   },
   outline: { label: "chapter titles", count: 12, ask: "Suggest a chapter outline: 12 chapter titles in reading order that build on each other. Titles only, without numbers." },

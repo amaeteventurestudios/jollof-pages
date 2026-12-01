@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { CREDIT_PACKS, buildCoverPrompt, creditsFor, nearestAspect, packReach, type PromptInput } from "@/lib/cover-ai";
+import { CREDIT_PACKS, LETTERING_MARK, STYLES, buildCoverPrompt, coverIdeasAsk, creditsFor, isTypeLed, nearestAspect, packReach, type PromptInput } from "@/lib/cover-ai";
 import { verifyWebhook } from "@/lib/server/stripe";
 
 const base: PromptInput = {
@@ -66,5 +66,28 @@ describe("Stripe webhook signature", () => {
     expect(verifyWebhook(body + " ", `t=${t},v1=${sig}`, secret, 300, t * 1000)).toBe(false);
     expect(verifyWebhook(body, `t=${t},v1=${sig}`, secret, 300, (t + 3600) * 1000)).toBe(false);
     expect(verifyWebhook(body, null, secret)).toBe(false);
+  });
+});
+
+describe("cover ideas per style", () => {
+  it("asks for different ideas for each style and side", () => {
+    const asks = new Set(STYLES.map((s) => coverIdeasAsk(s.id, "front", 3)));
+    expect(asks.size).toBe(STYLES.length);
+    expect(coverIdeasAsk("photo", "back", 3)).not.toBe(coverIdeasAsk("photo", "front", 3));
+  });
+  it("grounds ideas in bestselling covers and steers away from cinematic clichés", () => {
+    const ask = coverIdeasAsk("illustrated", "front", 3);
+    expect(ask).toMatch(/bestsellers/);
+    expect(ask).toMatch(/no moody 'cinematic'/);
+  });
+  it("puts the title on the picture for type-led styles", () => {
+    expect(isTypeLed("type")).toBe(true);
+    expect(isTypeLed("photo")).toBe(false);
+    expect(buildCoverPrompt({ ...base, style: "type" })).toContain(LETTERING_MARK);
+    expect(buildCoverPrompt({ ...base, style: "photo" })).not.toContain(LETTERING_MARK);
+  });
+  it("never asks for big lettering on a type-led back cover", () => {
+    expect(coverIdeasAsk("type", "back", 3)).not.toMatch(/huge, heavy title lettering/);
+    expect(buildCoverPrompt({ ...base, target: "back", style: "type" })).not.toMatch(/huge, heavy title lettering/);
   });
 });

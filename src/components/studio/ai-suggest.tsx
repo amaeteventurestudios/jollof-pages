@@ -19,7 +19,8 @@ const FROM_AMAZON: Partial<Record<SuggestKind, { heading: string; note: string }
 };
 
 /** Suggestions are kept per book, so a reload or a closed box never means paying for them twice. */
-const keyFor = (bookId: string | undefined, kind: SuggestKind) => (bookId ? `jp-suggest:${bookId}:${kind}${FROM_AMAZON[kind] ? ":amazon" : ""}` : "");
+const keyFor = (bookId: string | undefined, kind: SuggestKind, variant?: string) =>
+  bookId ? `jp-suggest:${bookId}:${kind}${FROM_AMAZON[kind] ? ":amazon" : ""}${variant ? `:${variant}` : ""}` : "";
 function readKept(key: string): { items: string[]; picked: string | null } | null {
   if (!key) return null;
   try {
@@ -53,6 +54,7 @@ export function AiSuggest({
   autoFill,
   onUndo,
   onDone,
+  options,
   className,
   align = "right",
 }: {
@@ -70,6 +72,8 @@ export function AiSuggest({
   onUndo?: () => void;
   /** the box closed: the fill is settled, so the next one starts a fresh undo */
   onDone?: () => void;
+  /** choices that change what is asked for (a cover's style and side): ideas are kept apart for each */
+  options?: Record<string, string>;
   className?: string;
   align?: "left" | "right";
 }) {
@@ -80,7 +84,8 @@ export function AiSuggest({
   const box = useRef<HTMLDivElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const open = state.at !== "idle";
-  const key = keyFor(bookId, kind);
+  const variant = options ? Object.entries(options).map(([k, v]) => `${k}=${v}`).sort().join(",") : "";
+  const key = keyFor(bookId, kind, variant);
 
   useEffect(() => {
     if (!open) return;
@@ -127,7 +132,7 @@ export function AiSuggest({
       const res = await fetch("/api/assistant/suggest", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: pb().authStore.token },
-        body: JSON.stringify({ kind, bookId, context: context?.() }),
+        body: JSON.stringify({ kind, bookId, context: context?.(), options }),
       });
       const body = (await res.json().catch(() => ({}))) as { items?: string[]; error?: string; setup?: boolean };
       if (!res.ok || !body.items) setState({ at: "error", error: body.error || `Request failed (${res.status}).`, setup: body.setup });
