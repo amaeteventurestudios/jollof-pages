@@ -7,8 +7,9 @@ import { elementKind } from "@/lib/elements";
 import { plainText } from "@/lib/doc/types";
 import { withoutSuggestions } from "@/lib/doc/suggestions";
 import { SUGGEST, parseList, type SuggestKind } from "@/lib/assistant";
+import { amazonSearches, keepReal } from "@/lib/amazon-searches";
+import { categoryWalker, realCategories } from "@/lib/amazon-categories";
 import type { Book, Chapter } from "@/lib/types";
-import { amazonSearches, keepable, pickFromList } from "@/lib/server/amazon-search";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,12 +21,6 @@ const json = (body: unknown, status = 200) => Response.json(body, { status });
  * cover prompts…) from the writer's own model, using the book when there is one and whatever the
  * writer has typed so far.
  */
-/** Short starting words for Amazon's search box, which Amazon then completes with real searches. */
-const KEYWORD_SEEDS =
-  "Using the title, subtitle and description above first, then the manuscript, list 10 short search starts (1 to 3 words each) that a reader looking for this book would begin typing into the Amazon Kindle search box: the problem it solves, the result it promises, who it is for, its topic and its genre. Plain everyday words a shopper would use. No author or brand names.";
-const KEYWORD_PICK =
-  "Choose the 7 searches from that list that best match what this book really delivers and who it is for, the most specific first. Copy each one exactly as written. Skip searches that are another book's title, an author's name, a brand, or about something this book does not cover.";
-
 export async function POST(req: Request) {
   const me = await caller(bearer(req));
   if (!me) return json({ error: "Sign in first." }, 401);
@@ -34,6 +29,7 @@ export async function POST(req: Request) {
   if (!spec) return json({ error: "Unknown suggestion." }, 400);
   const r = await resolve(me);
   if (typeof r === "string") return json({ error: r, setup: true }, 400);
+  if ((b.kind === "keywords" || b.kind === "categories") && !amazonTurn(me.id)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
 
   const facts: string[] = [];
   if (b.bookId) {
@@ -69,14 +65,13 @@ export async function POST(req: Request) {
   }
   if (!facts.length) return json({ error: "Type a working title or a line about the book first, so there is something to go on." }, 400);
 
-  const system = (count: number) =>
-    [
-      "You help authors publish their books in Jollof Pages. You make suggestions the author chooses from.",
-      "Base everything on the book details given. Never invent facts about the author. Match the book's genre and audience.",
-      `Answer with a JSON array of exactly ${count} strings and nothing else: no preamble, no numbering, no markdown.`,
-    ].join(" ");
-  const askModel = async (ask: string, count: number) => {
-    const stream = await streamReply(r, system(count), [{ role: "user", content: ask }], req.signal);
+  const system = [
+    "You help authors publish their books in Jollof Pages. You make suggestions the author chooses from.",
+    "Base everything on the book details given. Never invent facts about the author. Match the book's genre and audience.",
+    `Answer with a JSON array of exactly ${spec.count} strings and nothing else: no preamble, no numbering, no markdown.`,
+  ].join(" ");
+  const run = async (sys: string, prompt: string) => {
+    const stream = await streamReply(r, sys, [{ role: "user", content: prompt }], req.signal);
     let text = "";
     const reader = stream.getReader();
     for (;;) {
@@ -84,27 +79,92 @@ export async function POST(req: Request) {
       if (done) break;
       text += value;
     }
-    return parseList(text, count);
+    return text;
   };
-  const book = facts.join("\n\n");
   try {
-    if (b.kind === "keywords") {
-      // keywords come from what shoppers really type into Amazon, not from the model's guesses
-      const seeds = await askModel(`${book}\n\n${KEYWORD_SEEDS}`, 10);
-      const title = facts.find((f) => f.startsWith("Title: "))?.slice(7) ?? "";
-      const searched = keepable(await amazonSearches(seeds, fetch, req.signal), [title]);
-      if (searched.length) {
-        const list = searched.slice(0, 80);
-        const picked = await askModel(`${book}\n\nThese are real searches shoppers typed into Amazon's Kindle and book search:\n${list.map((p) => `- ${p}`).join("\n")}\n\n${KEYWORD_PICK}`, spec.count).catch(() => [] as string[]);
-        const items = pickFromList(picked, list, spec.count);
-        return json({ items, note: `Filled from Amazon’s search box: these are phrases shoppers type into Amazon, chosen from ${list.length} Amazon offered for your title, subtitle and description.` });
-      }
-      return json({ error: "Amazon's search couldn't be reached just now, so there are no real searches to show. Try again in a minute." }, 502);
-    }
-    const items = await askModel(`${book}\n\n${spec.ask}`, spec.count);
+    if (b.kind === "keywords") return json({ items: await amazonKeywords(facts, run, req.signal), source: "amazon" });
+    if (b.kind === "categories") return json({ items: await amazonCategories(facts, run, req.signal), source: "amazon" });
+    const items = parseList(await run(system, `${facts.join("\n\n")}\n\n${spec.ask}`), spec.count);
     if (!items.length) return json({ error: "The model didn't return any suggestions. Try again." }, 502);
     return json({ items });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, 502);
   }
+}
+
+/** Each author gets a few Amazon searches per ten minutes, so the server stays a light visitor. */
+const AMAZON_TURNS = 5;
+const amazonRuns = new Map<string, number[]>();
+function amazonTurn(who: string): boolean {
+  const since = Date.now() - 10 * 60 * 1000;
+  const runs = (amazonRuns.get(who) ?? []).filter((t) => t > since);
+  if (runs.length >= AMAZON_TURNS) return false;
+  runs.push(Date.now());
+  amazonRuns.set(who, runs);
+  return true;
+}
+
+/**
+ * Keywords come only from Amazon: the model reads the book and names the short phrases a reader
+ * would start typing, Amazon's search box says how real readers finish them, and the model then
+ * picks the seven that fit this book best from Amazon's list. Anything not on that list is dropped.
+ */
+async function amazonKeywords(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal): Promise<string[]> {
+  const book = facts.join("\n\n");
+  const seedSys =
+    "You help authors find what readers type into Amazon's search box. Answer with a JSON array of strings and nothing else.";
+  const seeds = parseList(
+    await run(
+      seedSys,
+      `${book}\n\nA reader who would love this book goes to Amazon and starts typing in the search box. Give 10 different short starts (1 to 3 words each) they might type, covering the subject, the problem it solves, who it is for and the kind of book it is (for example "workbook", "devotional", "guide"). Plain lowercase words, no titles or author names.`,
+    ),
+    10,
+  );
+  if (!seeds.length) throw new Error("The model didn't return any search ideas. Try again.");
+  const pool = await amazonSearches(seeds, { about: facts.filter((f) => /^(Title|Subtitle|Hook|Description)\b[^:\n]*:/i.test(f)).join("\n"), signal });
+  if (!pool.length) throw new Error("Amazon had no book searches for this subject. Add a subtitle or a line about the book and try again.");
+  const list = pool.slice(0, 80).map((p) => p.phrase);
+  const picks = parseList(
+    await run(
+      seedSys,
+      `${book}\n\nThese are real searches people typed into Amazon's book and Kindle stores:\n${list.map((p) => `- ${p}`).join("\n")}\n\nPick the 7 that a reader of THIS book is most likely to use and that this book honestly answers. Prefer specific phrases of 3 to 5 words over broad ones, and spread them across different angles. Copy each one exactly as written in the list.`,
+    ),
+    10,
+  );
+  return keepReal(picks, pool, 7);
+}
+
+/**
+ * Categories come only from Amazon's own category tree: the model picks the shelves this book
+ * belongs on from Amazon's real list, we open those shelves to see their real sub-categories, the
+ * model picks the narrowest honest fits, and every path is checked against Amazon before it is shown.
+ */
+async function amazonCategories(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal): Promise<string[]> {
+  const book = facts.join("\n\n");
+  const sys = "You help authors place their books in Amazon's categories. Answer with a JSON array of strings and nothing else.";
+  const w = categoryWalker(undefined, signal);
+  const top = (await w.page()).children.filter((c) => !/^(books on cd|calendars|new, used & rental textbooks|libros en español)$/i.test(c.name));
+  if (!top.length) throw new Error("Amazon's category list didn't load. Try again in a minute.");
+  const shelves = parseList(
+    await run(sys, `${book}\n\nThese are Amazon's top-level book categories:\n${top.map((c) => `- ${c.name}`).join("\n")}\n\nPick the 3 where this book honestly belongs, best fit first. Copy the names exactly.`),
+    3,
+  )
+    .map((n) => top.find((c) => c.name.toLowerCase() === n.toLowerCase()))
+    .filter((c): c is NonNullable<typeof c> => Boolean(c));
+  if (!shelves.length) throw new Error("The model couldn't place this book on Amazon's shelves. Add a subtitle or a line about the book and try again.");
+  const tree: string[] = [];
+  for (const s of shelves) {
+    const kids = (await w.page(s.id)).children;
+    tree.push(`${s.name}\n${kids.map((k) => `  - ${s.name} > ${k.name}`).join("\n")}`);
+  }
+  const paths = parseList(
+    await run(
+      sys,
+      `${book}\n\nThese are real Amazon book categories and their sub-categories:\n${tree.join("\n")}\n\nSuggest 8 category paths for this book, written like "Self-Help > Self-Esteem", using these exact names. You may go one level deeper than shown if you are sure the deeper Amazon category exists. Prefer narrow sub-categories where a new book can reach the top 100 with a handful of sales, and only where the book honestly fits. Best fit first.`,
+    ),
+    8,
+  );
+  const items = await realCategories(paths, 5, undefined, signal);
+  if (!items.length) throw new Error("None of the suggested categories matched Amazon's list. Try again.");
+  return items;
 }

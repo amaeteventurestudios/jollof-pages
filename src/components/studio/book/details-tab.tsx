@@ -10,7 +10,6 @@ import { errorMessage, fileUrl, pb } from "@/lib/pb";
 import { BOOK_STATUSES, type Author, type Book, type BookStatus } from "@/lib/types";
 import type { Workspace } from "./workspace";
 import { AiSuggest } from "../ai-suggest";
-import { AmazonKeywords } from "../amazon-keywords";
 import { toWebp } from "@/lib/webp";
 import { TranslatePanel } from "./translate-panel";
 import { LANGUAGES } from "@/lib/translate";
@@ -54,7 +53,7 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
     description: book.description,
     pitch: book.pitch,
     keywords: [...(book.keywords ?? []), "", "", "", "", "", "", ""].slice(0, 7),
-    categories: (book.categories ?? []).join(", "),
+    categories: (book.categories ?? []).join("\n"),
     language: book.language || "en",
     isbn_ebook: book.isbn_ebook,
     isbn_paperback: book.isbn_paperback,
@@ -73,6 +72,13 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
   // once, so a reload never loses work (or AI ideas you already paid for).
   const saved = useRef(JSON.stringify(d));
   const busy = useRef<Promise<void>>(Promise.resolve());
+  // what the keyword and category boxes held before Find on Amazon filled them, for undo
+  const before = useRef<{ keywords?: string[]; categories?: string }>({});
+  // the form as it is now, read when a slow Amazon search lands rather than when it was clicked
+  const now = useRef(d);
+  useEffect(() => {
+    now.current = d;
+  });
   function persist(next: typeof d) {
     const snap = JSON.stringify(next);
     if (snap === saved.current || !next.title.trim()) return busy.current;
@@ -83,8 +89,9 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
         const patch: Partial<Book> = {
           ...next,
           keywords: next.keywords.map((k) => k.trim()).filter(Boolean),
+          // one per line: Amazon's own names have commas in them ("Health, Fitness & Dieting")
           categories: next.categories
-            .split(",")
+            .split(/\n/)
             .map((c) => c.trim())
             .filter(Boolean),
           publication_date: next.publication_date ? `${next.publication_date} 12:00:00.000Z` : "",
@@ -110,7 +117,8 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
   }, [d]);
   /** use a suggestion: fill the field and save it straight away */
   const pick = <K extends keyof typeof d>(k: K, v: (typeof d)[K]) => {
-    const next = { ...d, [k]: v };
+    const next = { ...now.current, [k]: v };
+    now.current = next;
     setD(next);
     void persist(next);
   };
@@ -177,7 +185,28 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
         >
           <div className="-mb-2 flex items-center justify-between gap-2">
             <span className="text-sm font-medium">Keywords</span>
-            <AmazonKeywords bookId={book.id} context={typed} current={d.keywords} onFill={(items) => pick("keywords", items)} />
+            <AiSuggest
+              kind="keywords"
+              label="Find on Amazon (real reader searches)"
+              autoFill
+              onUndo={() => {
+                if (before.current.keywords) pick("keywords", before.current.keywords);
+                before.current.keywords = undefined;
+              }}
+              bookId={book.id}
+              context={typed}
+              onPick={(v) => {
+                const i = d.keywords.findIndex((k) => !k.trim());
+                pick(
+                  "keywords",
+                  d.keywords.map((x, j) => (j === (i < 0 ? 6 : i) ? v : x)),
+                );
+              }}
+              onPickAll={(items) => {
+                before.current.keywords = now.current.keywords;
+                pick("keywords", [...items, "", "", "", "", "", "", ""].slice(0, 7));
+              }}
+            />
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             {d.keywords.map((k, i) => (
@@ -199,10 +228,27 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
           <Field
             id="d-cat"
             label="Categories"
-            action={<AiSuggest kind="categories" bookId={book.id} context={typed} onPick={(v) => pick("categories", d.categories.trim() ? `${d.categories}, ${v}` : v)} />}
-            hint="Separate with commas. Our suggestions favour narrow categories a new book can rank in. To check one, open its Best Sellers list on Amazon and look at the Best Sellers Rank of the #100 book: the bigger that number, the fewer sales you need to get in."
+            action={
+              <AiSuggest
+                kind="categories"
+                label="Find on Amazon (real categories)"
+                autoFill
+                onUndo={() => {
+                  if (before.current.categories !== undefined) pick("categories", before.current.categories);
+                  before.current.categories = undefined;
+                }}
+                bookId={book.id}
+                context={typed}
+                onPick={(v) => pick("categories", d.categories.trim() ? `${d.categories.trim()}\n${v}` : v)}
+                onPickAll={(items) => {
+                  before.current.categories = now.current.categories;
+                  pick("categories", items.slice(0, 3).join("\n"));
+                }}
+              />
+            }
+            hint="One per line. Find on Amazon reads your title, subtitle and description and checks every category against Amazon's own Best Sellers lists, narrowest first. KDP takes three. To check one, open its Best Sellers list on Amazon and look at the Best Sellers Rank of the #100 book: the bigger that number, the fewer sales you need to get in."
           >
-            <Input id="d-cat" value={d.categories} onChange={(e) => set("categories", e.target.value)} />
+            <Textarea id="d-cat" rows={3} value={d.categories} onChange={(e) => set("categories", e.target.value)} />
           </Field>
           <Field id="d-lang" label="Language" hint="The language this book is written in. Stores use it to show your book to the right readers.">
             <select id="d-lang" value={d.language} onChange={(e) => set("language", e.target.value)} className="h-9 w-64 rounded-md border border-input bg-card px-3 text-sm">

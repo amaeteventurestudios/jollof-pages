@@ -2,31 +2,37 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
+import { Check, Copy, Loader2, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { pb } from "@/lib/pb";
 import { SUGGEST, type SuggestKind } from "@/lib/assistant";
 import { cn } from "@/lib/utils";
 
-type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; kept?: boolean; note?: string } | { at: "error"; error: string; setup?: boolean };
+type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; kept?: boolean; filled?: boolean } | { at: "error"; error: string; setup?: boolean };
 
 const THINKING = ["Reading your book", "Thinking like a reader", "Trying a few ideas", "Picking the best ones"];
+const SEARCHING = ["Reading your title, subtitle and description", "Searching Amazon", "Reading what readers type", "Picking the best fits for your book"];
+
+/** Fields filled from Amazon itself rather than made up by a model. */
+const FROM_AMAZON: Partial<Record<SuggestKind, { heading: string; note: string }>> = {
+  keywords: { heading: "Phrases people type into Amazon", note: "Real searches from Amazon's Books and Kindle search box, chosen for your book." },
+  categories: { heading: "Amazon categories for your book", note: "Real categories from Amazon's Best Sellers lists, narrowest first." },
+};
 
 /** Suggestions are kept per book, so a reload or a closed box never means paying for them twice. */
-// keywords now come from Amazon's real searches; ":v2" drops lists kept from the old model-only guesses
-const keyFor = (bookId: string | undefined, kind: SuggestKind) => (bookId ? `jp-suggest:${bookId}:${kind}${kind === "keywords" ? ":v2" : ""}` : "");
-function readKept(key: string): { items: string[]; picked: string | null; note?: string } | null {
+const keyFor = (bookId: string | undefined, kind: SuggestKind) => (bookId ? `jp-suggest:${bookId}:${kind}${FROM_AMAZON[kind] ? ":amazon" : ""}` : "");
+function readKept(key: string): { items: string[]; picked: string | null } | null {
   if (!key) return null;
   try {
-    const v = JSON.parse(localStorage.getItem(key) || "null") as { items?: string[]; picked?: string | null; note?: string } | null;
-    return v?.items?.length ? { items: v.items, picked: v.picked ?? null, note: v.note } : null;
+    const v = JSON.parse(localStorage.getItem(key) || "null") as { items?: string[]; picked?: string | null } | null;
+    return v?.items?.length ? { items: v.items, picked: v.picked ?? null } : null;
   } catch {
     return null;
   }
 }
-function writeKept(key: string, items: string[], picked: string | null, note?: string) {
+function writeKept(key: string, items: string[], picked: string | null) {
   if (!key) return;
   try {
-    localStorage.setItem(key, JSON.stringify({ items, picked, note }));
+    localStorage.setItem(key, JSON.stringify({ items, picked }));
   } catch {
     // storage full or blocked: suggestions still work, they just aren't kept
   }
@@ -43,7 +49,10 @@ export function AiSuggest({
   context,
   onPick,
   onPickAll,
-  label = "Suggest",
+  label,
+  autoFill,
+  onUndo,
+  onDone,
   className,
   align = "right",
 }: {
@@ -55,6 +64,12 @@ export function AiSuggest({
   /** when given, a "Use all" button hands over the whole list (keywords, outlines) */
   onPickAll?: (items: string[]) => void;
   label?: string;
+  /** search and fill the fields straight away (through onPickAll), with the list shown to check */
+  autoFill?: boolean;
+  /** puts back what the fields held before an automatic fill */
+  onUndo?: () => void;
+  /** the box closed: the fill is settled, so the next one starts a fresh undo */
+  onDone?: () => void;
   className?: string;
   align?: "left" | "right";
 }) {
@@ -79,6 +94,12 @@ export function AiSuggest({
     };
   }, [open]);
 
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    if (!open) done.current?.();
+  }, [open]);
+
   // bring the whole box into view when it opens near the bottom of the screen
   useEffect(() => {
     if (open) pop.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -91,10 +112,10 @@ export function AiSuggest({
   }, [state.at]);
 
   function openBox() {
-    const kept = readKept(key);
+    const kept = autoFill ? null : readKept(key);
     if (kept) {
       setPicked(kept.picked);
-      setState({ at: "items", items: kept.items, kept: true, note: kept.note });
+      setState({ at: "items", items: kept.items, kept: true });
     } else ask();
   }
 
@@ -108,11 +129,13 @@ export function AiSuggest({
         headers: { "Content-Type": "application/json", Authorization: pb().authStore.token },
         body: JSON.stringify({ kind, bookId, context: context?.() }),
       });
-      const body = (await res.json().catch(() => ({}))) as { items?: string[]; error?: string; setup?: boolean; note?: string };
+      const body = (await res.json().catch(() => ({}))) as { items?: string[]; error?: string; setup?: boolean };
       if (!res.ok || !body.items) setState({ at: "error", error: body.error || `Request failed (${res.status}).`, setup: body.setup });
       else {
-        writeKept(key, body.items, null, body.note);
-        setState({ at: "items", items: body.items, note: body.note });
+        writeKept(key, body.items, null);
+        const filled = Boolean(autoFill && onPickAll);
+        if (filled) onPickAll!(body.items);
+        setState({ at: "items", items: body.items, filled });
       }
     } catch (e) {
       setState({ at: "error", error: e instanceof Error ? e.message : String(e) });
@@ -122,22 +145,24 @@ export function AiSuggest({
   function use(item: string) {
     onPick(item);
     setPicked(item);
-    if (state.at === "items") writeKept(key, state.items, item, state.note);
+    if (state.at === "items") writeKept(key, state.items, item);
   }
 
   const long = kind === "description" || kind === "cover";
   const what = SUGGEST[kind].label;
+  const amazon = FROM_AMAZON[kind];
+  const steps = amazon ? SEARCHING : THINKING;
   return (
     <div ref={box} className={cn("relative inline-block", className)}>
       <button
         type="button"
         onClick={() => (open ? setState({ at: "idle" }) : openBox())}
         aria-expanded={open}
-        title={`Suggest ${what} with AI`}
+        title={amazon ? `Search Amazon for ${what} that fit this book` : `Suggest ${what} with AI`}
         className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-primary hover:bg-primary-soft [&_svg]:size-3.5"
       >
-        {state.at === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
-        {label}
+        {state.at === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : amazon ? <Search aria-hidden /> : <Sparkles aria-hidden />}
+        {label ?? (amazon ? "Find on Amazon" : "Suggest")}
       </button>
       {open && (
         <div
@@ -164,14 +189,20 @@ export function AiSuggest({
               <Sparkles className="size-3.5" aria-hidden />
             </span>
             <div className="min-w-0 flex-1 leading-tight">
-              <p className="font-semibold">Ideas for your {what}</p>
+              <p className="font-semibold">{amazon ? amazon.heading : `Ideas for your ${what}`}</p>
               <p className="text-[12px] text-soft">
                 {state.at === "loading"
-                  ? `${THINKING[tick % THINKING.length]}…`
+                  ? `${steps[Math.min(tick, steps.length - 1)]}…`
                   : state.at === "items"
-                    ? state.kept
-                      ? "Kept from last time, so they cost nothing to see again."
-                      : "Saved here for this book. Pick one, or ask for fresh ideas."
+                    ? state.filled
+                      ? `Put into your ${what} boxes. ${amazon?.note ?? ""}`
+                      : state.kept
+                      ? amazon
+                        ? `${amazon.note} Kept from last time.`
+                        : "Kept from last time, so they cost nothing to see again."
+                      : amazon
+                        ? amazon.note
+                        : "Saved here for this book. Pick one, or ask for fresh ideas."
                     : "Something went wrong."}
               </p>
             </div>
@@ -179,11 +210,11 @@ export function AiSuggest({
               <button
                 type="button"
                 onClick={ask}
-                title="Get new ideas (uses your AI)"
-                aria-label="Get new ideas"
+                title={amazon ? "Search Amazon again (uses your AI to read the book)" : "Get new ideas (uses your AI)"}
+                aria-label={amazon ? "Search again" : "Get new ideas"}
                 className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12.5px] font-medium text-ink-2 hover:border-primary/50 hover:text-primary"
               >
-                <RefreshCw className="size-3.5" /> New ideas
+                <RefreshCw className="size-3.5" /> {amazon ? "Search again" : "New ideas"}
               </button>
             )}
             <button type="button" onClick={() => setState({ at: "idle" })} aria-label="Close" className="grid size-8 place-items-center rounded-md text-soft hover:bg-muted hover:text-ink">
@@ -212,7 +243,6 @@ export function AiSuggest({
             )}
             {state.at === "items" && (
               <>
-                {state.note && <p className="px-1 text-[12px] leading-snug text-soft">{state.note}</p>}
                 {state.items.map((item, i) => {
                   const on = picked === item;
                   return (
@@ -265,7 +295,29 @@ export function AiSuggest({
                     </div>
                   );
                 })}
-                {onPickAll && (
+                {state.filled ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    {onUndo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUndo();
+                          setState({ at: "idle" });
+                        }}
+                        className="h-9 rounded-md border border-border text-[13px] font-medium text-ink-2 hover:border-primary/50 hover:text-primary"
+                      >
+                        Put my old {what} back
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setState({ at: "idle" })}
+                      className={cn("h-9 rounded-md bg-primary text-[13px] font-semibold text-primary-foreground hover:bg-primary/90", !onUndo && "col-span-2")}
+                    >
+                      Done
+                    </button>
+                  </div>
+                ) : onPickAll && (
                   <button
                     type="button"
                     onClick={() => {
@@ -274,13 +326,13 @@ export function AiSuggest({
                     }}
                     className="h-9 rounded-md bg-primary text-[13px] font-semibold text-primary-foreground hover:bg-primary/90"
                   >
-                    Use all {state.items.length}
+                    {kind === "categories" ? "Use the top 3" : `Use all ${state.items.length}`}
                   </button>
                 )}
               </>
             )}
           </div>
-          {state.at === "items" && <p className="shrink-0 border-t border-border px-4 py-2 text-[12px] text-soft">These ideas stay here for this book. You can still edit what you use.</p>}
+          {state.at === "items" && !state.filled && <p className="shrink-0 border-t border-border px-4 py-2 text-[12px] text-soft">These ideas stay here for this book. You can still edit what you use.</p>}
         </div>
       )}
     </div>
