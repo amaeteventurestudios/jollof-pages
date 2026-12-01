@@ -72,6 +72,8 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
   // once, so a reload never loses work (or AI ideas you already paid for).
   const saved = useRef(JSON.stringify(d));
   const busy = useRef<Promise<void>>(Promise.resolve());
+  // what the keyword and category boxes held before Find on Amazon filled them, for undo
+  const before = useRef<{ keywords?: string[]; categories?: string }>({});
   function persist(next: typeof d) {
     const snap = JSON.stringify(next);
     if (snap === saved.current || !next.title.trim()) return busy.current;
@@ -180,6 +182,8 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
             <AiSuggest
               kind="keywords"
               label="Find on Amazon (real reader searches)"
+              autoFill
+              onUndo={() => before.current.keywords && pick("keywords", before.current.keywords)}
               bookId={book.id}
               context={typed}
               onPick={(v) => {
@@ -189,7 +193,10 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
                   d.keywords.map((x, j) => (j === (i < 0 ? 6 : i) ? v : x)),
                 );
               }}
-              onPickAll={(items) => pick("keywords", [...items, "", "", "", "", "", "", ""].slice(0, 7))}
+              onPickAll={(items) => {
+                before.current.keywords = d.keywords;
+                pick("keywords", [...items, "", "", "", "", "", "", ""].slice(0, 7));
+              }}
             />
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
@@ -216,10 +223,15 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
               <AiSuggest
                 kind="categories"
                 label="Find on Amazon (real categories)"
+                autoFill
+                onUndo={() => before.current.categories !== undefined && pick("categories", before.current.categories)}
                 bookId={book.id}
                 context={typed}
                 onPick={(v) => pick("categories", d.categories.trim() ? `${d.categories.trim()}\n${v}` : v)}
-                onPickAll={(items) => pick("categories", items.slice(0, 3).join("\n"))}
+                onPickAll={(items) => {
+                  before.current.categories = d.categories;
+                  pick("categories", items.slice(0, 3).join("\n"));
+                }}
               />
             }
             hint="One per line. Find on Amazon reads your title, subtitle and description and checks every category against Amazon's own Best Sellers lists, narrowest first. KDP takes three. To check one, open its Best Sellers list on Amazon and look at the Best Sellers Rank of the #100 book: the bigger that number, the fewer sales you need to get in."

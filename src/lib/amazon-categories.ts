@@ -17,9 +17,10 @@ export const pageUrl = (id?: string) =>
 
 const decode = (s: string) =>
   s
-    .replace(/&amp;/g, "&")
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&quot;/g, '"')
+    // last, so "&amp;quot;" stays the text "&quot;"
+    .replace(/&amp;/g, "&")
     .trim();
 
 /**

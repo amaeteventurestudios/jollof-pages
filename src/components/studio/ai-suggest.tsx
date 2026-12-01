@@ -7,7 +7,7 @@ import { pb } from "@/lib/pb";
 import { SUGGEST, type SuggestKind } from "@/lib/assistant";
 import { cn } from "@/lib/utils";
 
-type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; kept?: boolean } | { at: "error"; error: string; setup?: boolean };
+type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; kept?: boolean; filled?: boolean } | { at: "error"; error: string; setup?: boolean };
 
 const THINKING = ["Reading your book", "Thinking like a reader", "Trying a few ideas", "Picking the best ones"];
 const SEARCHING = ["Reading your title, subtitle and description", "Searching Amazon", "Reading what readers type", "Picking the best fits for your book"];
@@ -50,6 +50,8 @@ export function AiSuggest({
   onPick,
   onPickAll,
   label,
+  autoFill,
+  onUndo,
   className,
   align = "right",
 }: {
@@ -61,6 +63,10 @@ export function AiSuggest({
   /** when given, a "Use all" button hands over the whole list (keywords, outlines) */
   onPickAll?: (items: string[]) => void;
   label?: string;
+  /** search and fill the fields straight away (through onPickAll), with the list shown to check */
+  autoFill?: boolean;
+  /** puts back what the fields held before an automatic fill */
+  onUndo?: () => void;
   className?: string;
   align?: "left" | "right";
 }) {
@@ -97,7 +103,7 @@ export function AiSuggest({
   }, [state.at]);
 
   function openBox() {
-    const kept = readKept(key);
+    const kept = autoFill ? null : readKept(key);
     if (kept) {
       setPicked(kept.picked);
       setState({ at: "items", items: kept.items, kept: true });
@@ -118,7 +124,9 @@ export function AiSuggest({
       if (!res.ok || !body.items) setState({ at: "error", error: body.error || `Request failed (${res.status}).`, setup: body.setup });
       else {
         writeKept(key, body.items, null);
-        setState({ at: "items", items: body.items });
+        const filled = Boolean(autoFill && onPickAll);
+        if (filled) onPickAll!(body.items);
+        setState({ at: "items", items: body.items, filled });
       }
     } catch (e) {
       setState({ at: "error", error: e instanceof Error ? e.message : String(e) });
@@ -177,7 +185,9 @@ export function AiSuggest({
                 {state.at === "loading"
                   ? `${steps[Math.min(tick, steps.length - 1)]}…`
                   : state.at === "items"
-                    ? state.kept
+                    ? state.filled
+                      ? `Put into your ${what} boxes. ${amazon?.note ?? ""}`
+                      : state.kept
                       ? amazon
                         ? `${amazon.note} Kept from last time.`
                         : "Kept from last time, so they cost nothing to see again."
@@ -276,7 +286,29 @@ export function AiSuggest({
                     </div>
                   );
                 })}
-                {onPickAll && (
+                {state.filled ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    {onUndo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUndo();
+                          setState({ at: "idle" });
+                        }}
+                        className="h-9 rounded-md border border-border text-[13px] font-medium text-ink-2 hover:border-primary/50 hover:text-primary"
+                      >
+                        Put my old {what} back
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setState({ at: "idle" })}
+                      className={cn("h-9 rounded-md bg-primary text-[13px] font-semibold text-primary-foreground hover:bg-primary/90", !onUndo && "col-span-2")}
+                    >
+                      Done
+                    </button>
+                  </div>
+                ) : onPickAll && (
                   <button
                     type="button"
                     onClick={() => {
@@ -291,7 +323,7 @@ export function AiSuggest({
               </>
             )}
           </div>
-          {state.at === "items" && <p className="shrink-0 border-t border-border px-4 py-2 text-[12px] text-soft">These ideas stay here for this book. You can still edit what you use.</p>}
+          {state.at === "items" && !state.filled && <p className="shrink-0 border-t border-border px-4 py-2 text-[12px] text-soft">These ideas stay here for this book. You can still edit what you use.</p>}
         </div>
       )}
     </div>
