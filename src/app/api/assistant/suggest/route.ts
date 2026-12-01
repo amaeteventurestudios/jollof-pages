@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { caller } from "@/lib/server/credits";
 import { resolve, streamReply } from "@/lib/server/assistant";
 import { bearer } from "@/lib/server/load-book";
@@ -32,9 +33,6 @@ export async function POST(req: Request) {
   if (!spec) return json({ error: "Unknown suggestion." }, 400);
   const r = await resolve(me);
   if (typeof r === "string") return json({ error: r, setup: true }, 400);
-  const poolKey = `${me.id}:${b.bookId ?? ""}`;
-  const usesAmazon = b.kind === "keywords" || b.kind === "categories" || (WRITTEN.has(b.kind!) && !keptPool(poolKey));
-  if (usesAmazon && !amazonTurn(me.id)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
 
   const facts: string[] = [];
   if (b.bookId) {
@@ -69,6 +67,11 @@ export async function POST(req: Request) {
     if (val) facts.push(`${k}: ${val}`);
   }
   if (!facts.length) return json({ error: "Type a working title or a line about the book first, so there is something to go on." }, 400);
+  // the shared Amazon search belongs to this book as it reads now: a new title starts a fresh one (not the subtitle, which these buttons write)
+  const about = facts.filter((f) => /^Title\b[^:\n]*:/i.test(f)).join("\n").toLowerCase();
+  const poolKey = b.bookId ? `${me.id}:${b.bookId}:${createHash("sha1").update(about).digest("hex").slice(0, 12)}` : `${me.id}:`;
+  const usesAmazon = b.kind === "keywords" || b.kind === "categories" || (WRITTEN.has(b.kind!) && !keptPool(poolKey));
+  if (usesAmazon && !amazonTurn(me.id)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
 
   const system = [
     "You help authors publish their books in Jollof Pages. You make suggestions the author chooses from.",
@@ -119,7 +122,8 @@ function amazonTurn(who: string): boolean {
  */
 async function amazonKeywords(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal, poolKey: string): Promise<string[]> {
   const book = facts.join("\n\n");
-  const pool = await searchPool(facts, run, signal, poolKey);
+  // "Search again" on keywords really searches again; the fresh result is shared with the writing buttons
+  const pool = await searchPool(facts, run, signal, poolKey, true);
   const list = pool.slice(0, 80).map((p) => p.phrase);
   const picks = parseList(
     await run(
@@ -144,8 +148,8 @@ function keptPool(key: string): Pool | null {
 }
 
 /** The model names what a reader would start typing; Amazon's search box says how real readers finish it. */
-async function searchPool(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal, key: string): Promise<Pool> {
-  const kept = keptPool(key);
+async function searchPool(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal, key: string, fresh = false): Promise<Pool> {
+  const kept = fresh ? null : keptPool(key);
   if (kept) return kept;
   const book = facts.join("\n\n");
   const seedSys = SEED_SYS;
@@ -159,7 +163,10 @@ async function searchPool(facts: string[], run: (sys: string, prompt: string) =>
   if (!seeds.length) throw new Error("The model didn't return any search ideas. Try again.");
   const pool = await amazonSearches(seeds, { about: facts.filter((f) => /^(Title|Subtitle|Hook|Description)\b[^:\n]*:/i.test(f)).join("\n"), signal });
   if (!pool.length) throw new Error("Amazon had no book searches for this subject. Add a subtitle or a line about the book and try again.");
-  if (!key.endsWith(":")) pools.set(key, { at: Date.now(), pool });
+  if (!key.endsWith(":")) {
+    for (const [k, v] of pools) if (Date.now() - v.at >= POOL_HOURS * 3600_000) pools.delete(k);
+    pools.set(key, { at: Date.now(), pool });
+  }
   return pool;
 }
 
@@ -198,7 +205,7 @@ async function amazonWritten(
     count + 2,
   );
   const items = raw
-    .map((t) => (kind === "subtitle" ? t.replace(/^[:\s]+/, "").replace(/\.$/, "") : t))
+    .map((t) => (kind === "subtitle" ? t.replace(/^[:\s]+/, "").replace(/\.$/, "").trim() : t))
     .filter((t) => kind !== "subtitle" || fitsKdp(title, t))
     .map((t) => ({ t, found: phrasesIn(t, pool) }))
     // options that really carry a search come first
