@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Copy, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
+import { Check, Copy, Loader2, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { pb } from "@/lib/pb";
 import { SUGGEST, type SuggestKind } from "@/lib/assistant";
 import { cn } from "@/lib/utils";
@@ -10,9 +10,16 @@ import { cn } from "@/lib/utils";
 type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; kept?: boolean } | { at: "error"; error: string; setup?: boolean };
 
 const THINKING = ["Reading your book", "Thinking like a reader", "Trying a few ideas", "Picking the best ones"];
+const SEARCHING = ["Reading your title, subtitle and description", "Searching Amazon", "Reading what readers type", "Picking the best fits for your book"];
+
+/** Fields filled from Amazon itself rather than made up by a model. */
+const FROM_AMAZON: Partial<Record<SuggestKind, { heading: string; note: string }>> = {
+  keywords: { heading: "Phrases people type into Amazon", note: "Real searches from Amazon's Books and Kindle search box, chosen for your book." },
+  categories: { heading: "Amazon categories for your book", note: "Real categories from Amazon's Best Sellers lists, narrowest first." },
+};
 
 /** Suggestions are kept per book, so a reload or a closed box never means paying for them twice. */
-const keyFor = (bookId: string | undefined, kind: SuggestKind) => (bookId ? `jp-suggest:${bookId}:${kind}` : "");
+const keyFor = (bookId: string | undefined, kind: SuggestKind) => (bookId ? `jp-suggest:${bookId}:${kind}${FROM_AMAZON[kind] ? ":amazon" : ""}` : "");
 function readKept(key: string): { items: string[]; picked: string | null } | null {
   if (!key) return null;
   try {
@@ -42,7 +49,7 @@ export function AiSuggest({
   context,
   onPick,
   onPickAll,
-  label = "Suggest",
+  label,
   className,
   align = "right",
 }: {
@@ -126,17 +133,19 @@ export function AiSuggest({
 
   const long = kind === "description" || kind === "cover";
   const what = SUGGEST[kind].label;
+  const amazon = FROM_AMAZON[kind];
+  const steps = amazon ? SEARCHING : THINKING;
   return (
     <div ref={box} className={cn("relative inline-block", className)}>
       <button
         type="button"
         onClick={() => (open ? setState({ at: "idle" }) : openBox())}
         aria-expanded={open}
-        title={`Suggest ${what} with AI`}
+        title={amazon ? `Search Amazon for ${what} that fit this book` : `Suggest ${what} with AI`}
         className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-primary hover:bg-primary-soft [&_svg]:size-3.5"
       >
-        {state.at === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
-        {label}
+        {state.at === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : amazon ? <Search aria-hidden /> : <Sparkles aria-hidden />}
+        {label ?? (amazon ? "Find on Amazon" : "Suggest")}
       </button>
       {open && (
         <div
@@ -163,14 +172,18 @@ export function AiSuggest({
               <Sparkles className="size-3.5" aria-hidden />
             </span>
             <div className="min-w-0 flex-1 leading-tight">
-              <p className="font-semibold">Ideas for your {what}</p>
+              <p className="font-semibold">{amazon ? amazon.heading : `Ideas for your ${what}`}</p>
               <p className="text-[12px] text-soft">
                 {state.at === "loading"
-                  ? `${THINKING[tick % THINKING.length]}…`
+                  ? `${steps[Math.min(tick, steps.length - 1)]}…`
                   : state.at === "items"
                     ? state.kept
-                      ? "Kept from last time, so they cost nothing to see again."
-                      : "Saved here for this book. Pick one, or ask for fresh ideas."
+                      ? amazon
+                        ? `${amazon.note} Kept from last time.`
+                        : "Kept from last time, so they cost nothing to see again."
+                      : amazon
+                        ? amazon.note
+                        : "Saved here for this book. Pick one, or ask for fresh ideas."
                     : "Something went wrong."}
               </p>
             </div>
@@ -178,11 +191,11 @@ export function AiSuggest({
               <button
                 type="button"
                 onClick={ask}
-                title="Get new ideas (uses your AI)"
-                aria-label="Get new ideas"
+                title={amazon ? "Search Amazon again (uses your AI to read the book)" : "Get new ideas (uses your AI)"}
+                aria-label={amazon ? "Search again" : "Get new ideas"}
                 className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12.5px] font-medium text-ink-2 hover:border-primary/50 hover:text-primary"
               >
-                <RefreshCw className="size-3.5" /> New ideas
+                <RefreshCw className="size-3.5" /> {amazon ? "Search again" : "New ideas"}
               </button>
             )}
             <button type="button" onClick={() => setState({ at: "idle" })} aria-label="Close" className="grid size-8 place-items-center rounded-md text-soft hover:bg-muted hover:text-ink">
@@ -272,7 +285,7 @@ export function AiSuggest({
                     }}
                     className="h-9 rounded-md bg-primary text-[13px] font-semibold text-primary-foreground hover:bg-primary/90"
                   >
-                    Use all {state.items.length}
+                    {kind === "categories" ? "Use the top 3" : `Use all ${state.items.length}`}
                   </button>
                 )}
               </>
