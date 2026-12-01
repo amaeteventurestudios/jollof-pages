@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readRank } from "@/lib/amazon-categories";
+import { perDayText, salesPerDay } from "@/lib/rank-sales";
 import {
   amazonSearches,
   isJunk,
@@ -125,6 +127,7 @@ describe("Amazon categories", () => {
         { id: "4744", name: "Motivational" },
       ],
       leaf: false,
+      asins: [],
     });
     expect(readPage(PAGES["4746"]).leaf).toBe(true);
     expect(() => readPage("<title>Robot Check</title>")).toThrow(/slow down/);
@@ -154,5 +157,41 @@ describe("Amazon categories", () => {
       "Health, Fitness & Dieting > Women's Health > General",
       "Self-Help > Self-Esteem",
     ]);
+  });
+});
+
+describe("Kindle store and book ranks", () => {
+  it("reads the Kindle tree and a page's books in rank order", () => {
+    const html =
+      '<a href="/zgbs/digital-text/ref=zg_bs_unv_digital-text_0_x">up</a><a href="/zgbs/digital-text/154606011/ref=zg_bs_unv_digital-text_1_x">up</a>' +
+      '<a href="/zgbs/digital-text/156563011/ref=zg_bs_nav_digital-text_2_154606011">Self-Help</a>' +
+      '<div data-asin="B014DUR7L2"></div><div data-asin="B014DUR7L2"></div><div data-asin="0063443910"></div>';
+    expect(readPage(html, "kindle")).toEqual({
+      children: [{ id: "156563011", name: "Self-Help" }],
+      leaf: false,
+      asins: ["B014DUR7L2", "0063443910"],
+    });
+  });
+  it("reads a book's overall rank in its store", () => {
+    const html =
+      "Best Sellers Rank: #24,232 in Kindle Store (See Top 100) #1 in Self-Esteem";
+    expect(readRank(html, "kindle")).toBe(24232);
+    expect(readRank("#103 in Books (See Top 100 in Books)", "books")).toBe(103);
+    expect(readRank("no rank here", "books")).toBeNull();
+  });
+});
+
+describe("rank to sales", () => {
+  it("passes through the published sample points and keeps falling", () => {
+    expect(Math.round(salesPerDay(66433))).toBe(4);
+    expect(Math.round(salesPerDay(10567))).toBe(15);
+    expect(salesPerDay(5000)).toBeLessThan(salesPerDay(1000));
+    expect(salesPerDay(5000)).toBeGreaterThan(salesPerDay(10567));
+    expect(salesPerDay(3_000_000)).toBeGreaterThan(0);
+  });
+  it("says it plainly", () => {
+    expect(perDayText(0.4)).toBe("less than 1 a day");
+    expect(perDayText(12.4)).toBe("about 12 a day");
+    expect(perDayText(237)).toBe("about 250 a day");
   });
 });

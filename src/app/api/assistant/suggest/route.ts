@@ -8,7 +8,9 @@ import { plainText } from "@/lib/doc/types";
 import { withoutSuggestions } from "@/lib/doc/suggestions";
 import { SUGGEST, parseList, type SuggestKind } from "@/lib/assistant";
 import { amazonSearches, keepReal } from "@/lib/amazon-searches";
-import { categoryWalker, realCategories } from "@/lib/amazon-categories";
+import { STORES, categoryWalker, realPaths, type RealCategory, type StoreKey } from "@/lib/amazon-categories";
+import { perDayText, salesPerDay } from "@/lib/rank-sales";
+import { isAdmin } from "@/lib/server/admin";
 import { coverIdeasAsk } from "@/lib/cover-ai";
 import type { Book, Chapter } from "@/lib/types";
 
@@ -84,7 +86,8 @@ export async function POST(req: Request) {
   };
   try {
     if (b.kind === "keywords") return json({ items: await amazonKeywords(facts, run, req.signal), source: "amazon" });
-    if (b.kind === "categories") return json({ items: await amazonCategories(facts, run, req.signal), source: "amazon" });
+    // sales numbers mean reading Amazon's book pages; only the owner's own accounts do that for now
+    if (b.kind === "categories") return json({ ...(await amazonCategories(facts, run, req.signal, await isAdmin(me.email))), source: "amazon" });
     const ask = b.kind === "cover" ? coverIdeasAsk(String(b.options?.style ?? ""), String(b.options?.target ?? "front"), spec.count) : spec.ask;
     const items = parseList(await run(system, `${facts.join("\n\n")}\n\n${ask}`), spec.count);
     if (!items.length) return json({ error: "The model didn't return any suggestions. Try again." }, 502);
@@ -137,14 +140,21 @@ async function amazonKeywords(facts: string[], run: (sys: string, prompt: string
 }
 
 /**
- * Categories come only from Amazon's own category tree: the model picks the shelves this book
- * belongs on from Amazon's real list, we open those shelves to see their real sub-categories, the
- * model picks the narrowest honest fits, and every path is checked against Amazon before it is shown.
+ * Categories come only from Amazon's own category trees, in the Books and Kindle stores. The
+ * model picks the shelves this book belongs on from Amazon's real list, we open those shelves to
+ * see their real sub-categories, the model picks paths, we open the deepest ones once more so it
+ * can go narrower, and every path is walked down Amazon's tree before it is shown. For the owner
+ * we also read the rank of each category's #1 and #10 books and turn it into sales a day.
  */
-async function amazonCategories(facts: string[], run: (sys: string, prompt: string) => Promise<string>, signal: AbortSignal): Promise<string[]> {
+async function amazonCategories(
+  facts: string[],
+  run: (sys: string, prompt: string) => Promise<string>,
+  signal: AbortSignal,
+  withSales: boolean,
+): Promise<{ items: string[]; details: string[] }> {
   const book = facts.join("\n\n");
   const sys = "You help authors place their books in Amazon's categories. Answer with a JSON array of strings and nothing else.";
-  const w = categoryWalker(undefined, signal);
+  const w = categoryWalker(undefined, signal, "books");
   const top = (await w.page()).children.filter((c) => !/^(books on cd|calendars|new, used & rental textbooks|libros en español)$/i.test(c.name));
   if (!top.length) throw new Error("Amazon's category list didn't load. Try again in a minute.");
   const shelves = parseList(
@@ -159,14 +169,70 @@ async function amazonCategories(facts: string[], run: (sys: string, prompt: stri
     const kids = (await w.page(s.id)).children;
     tree.push(`${s.name}\n${kids.map((k) => `  - ${s.name} > ${k.name}`).join("\n")}`);
   }
-  const paths = parseList(
+  const first = parseList(
     await run(
       sys,
-      `${book}\n\nThese are real Amazon book categories and their sub-categories:\n${tree.join("\n")}\n\nSuggest 8 category paths for this book, written like "Self-Help > Self-Esteem", using these exact names. You may go one level deeper than shown if you are sure the deeper Amazon category exists. Prefer narrow sub-categories where a new book can reach the top 100 with a handful of sales, and only where the book honestly fits. Best fit first.`,
+      `${book}\n\nThese are real Amazon book categories and their sub-categories:\n${tree.join("\n")}\n\nSuggest 8 category paths for this book, written like "Self-Help > Self-Esteem", using these exact names. Only where the book honestly fits. Best fit first.`,
     ),
     8,
   );
-  const items = await realCategories(paths, 5, undefined, signal);
-  if (!items.length) throw new Error("None of the suggested categories matched Amazon's list. Try again.");
-  return items;
+  // go narrower: open each chosen category and offer its own sub-categories as well
+  const found = await realPaths(first, "books", undefined, signal);
+  const options = new Set<string>();
+  for (const f of found) {
+    options.add(f.path);
+    const here = await w.page(f.nodes[f.nodes.length - 1].id);
+    if (!here.leaf) for (const k of here.children) options.add(`${f.path} > ${k.name}`);
+  }
+  let paths = first;
+  if (options.size > found.length) {
+    const list = [...options].slice(0, 150);
+    const picked = parseList(
+      await run(
+        sys,
+        `${book}\n\nThese are real Amazon book categories:\n${list.map((p) => `- ${p}`).join("\n")}\n\nPick the 6 where this book honestly fits, preferring the narrowest (longest) path that still fits, because narrow categories need far fewer sales to reach #1. Spread them across different subjects rather than three neighbours. Copy each one exactly.`,
+      ),
+      6,
+    ).filter((p) => options.has(p));
+    if (picked.length) paths = picked;
+  }
+  const books = (await realPaths(paths, "books", undefined, signal)).slice(0, 4);
+  // the Kindle store has its own tree with mostly the same names
+  const kindle = (await realPaths(paths, "kindle", undefined, signal).catch(() => [] as RealCategory[])).slice(0, 4);
+  if (!books.length && !kindle.length) throw new Error("None of the suggested categories matched Amazon's list. Try again.");
+
+  type Row = RealCategory & { first?: number; tenth?: number };
+  const rows: Row[] = [...kindle, ...books];
+  if (withSales) {
+    for (const r of rows) {
+      try {
+        const cw = categoryWalker(undefined, signal, r.store);
+        const pg = await cw.page(r.nodes[r.nodes.length - 1].id);
+        const [a1, a10] = [pg.asins[0], pg.asins[9]];
+        const [r1, r10] = await Promise.all([a1 ? cw.rank(a1) : null, a10 ? cw.rank(a10) : null]);
+        if (r1) r.first = salesPerDay(r1);
+        if (r10) r.tenth = salesPerDay(r10);
+      } catch (e) {
+        // a robot check stops the reading for everyone; other hiccups just leave this row without numbers
+        if (e instanceof Error && /slow down/.test(e.message)) break;
+      }
+    }
+  }
+  const ease = (r: Row) => r.first ?? Number.POSITIVE_INFINITY;
+  const pick = (store: StoreKey) =>
+    rows
+      .filter((r) => r.store === store)
+      .sort((a, b) => ease(a) - ease(b))
+      .slice(0, 3);
+  const chosen = [...pick("kindle"), ...pick("books")];
+  return {
+    items: chosen.map((r) => `${STORES[r.store].label} > ${r.path}`),
+    details: chosen.map((r) =>
+      r.first === undefined
+        ? withSales
+          ? "Sales numbers couldn't be read this time."
+          : ""
+        : `To be #1: ${perDayText(r.first)}. Top 10: ${r.tenth === undefined ? "unknown" : perDayText(r.tenth)}. (Estimate)`,
+    ),
+  };
 }
