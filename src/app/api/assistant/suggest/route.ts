@@ -27,9 +27,9 @@ export async function POST(req: Request) {
   const b = (await req.json().catch(() => ({}))) as { kind?: SuggestKind; bookId?: string; context?: Record<string, string> };
   const spec = b.kind && SUGGEST[b.kind];
   if (!spec) return json({ error: "Unknown suggestion." }, 400);
-  if ((b.kind === "keywords" || b.kind === "categories") && !amazonTurn(me.id)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
   const r = await resolve(me);
   if (typeof r === "string") return json({ error: r, setup: true }, 400);
+  if ((b.kind === "keywords" || b.kind === "categories") && !amazonTurn(me.id)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
 
   const facts: string[] = [];
   if (b.bookId) {

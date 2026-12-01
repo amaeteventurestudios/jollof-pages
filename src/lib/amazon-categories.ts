@@ -94,8 +94,9 @@ async function defaultFetch(
   url: string,
   signal?: AbortSignal,
 ): Promise<string> {
+  const limit = AbortSignal.timeout(10000);
   const r = await fetch(url, {
-    signal,
+    signal: signal ? AbortSignal.any([signal, limit]) : limit,
     headers: { accept: "text/html", "accept-language": "en-US,en;q=0.9" },
     cache: "no-store",
   });

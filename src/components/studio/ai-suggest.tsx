@@ -52,6 +52,7 @@ export function AiSuggest({
   label,
   autoFill,
   onUndo,
+  onDone,
   className,
   align = "right",
 }: {
@@ -67,6 +68,8 @@ export function AiSuggest({
   autoFill?: boolean;
   /** puts back what the fields held before an automatic fill */
   onUndo?: () => void;
+  /** the box closed: the fill is settled, so the next one starts a fresh undo */
+  onDone?: () => void;
   className?: string;
   align?: "left" | "right";
 }) {
@@ -89,6 +92,12 @@ export function AiSuggest({
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", esc);
     };
+  }, [open]);
+
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    if (!open) done.current?.();
   }, [open]);
 
   // bring the whole box into view when it opens near the bottom of the screen

@@ -183,6 +183,7 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
               kind="keywords"
               label="Find on Amazon (real reader searches)"
               autoFill
+              onDone={() => (before.current.keywords = undefined)}
               onUndo={() => {
                 if (before.current.keywords) pick("keywords", before.current.keywords);
                 before.current.keywords = undefined;
@@ -227,6 +228,7 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
                 kind="categories"
                 label="Find on Amazon (real categories)"
                 autoFill
+                onDone={() => (before.current.categories = undefined)}
                 onUndo={() => {
                   if (before.current.categories !== undefined) pick("categories", before.current.categories);
                   before.current.categories = undefined;
