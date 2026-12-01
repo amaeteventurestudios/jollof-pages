@@ -183,6 +183,7 @@ async function politely<T>(
     if (!(e instanceof Error && /slow down/.test(e.message)) || signal?.aborted)
       throw e;
     await new Promise((r) => setTimeout(r, 4000));
+    if (signal?.aborted) throw e;
     return read(await get());
   }
 }

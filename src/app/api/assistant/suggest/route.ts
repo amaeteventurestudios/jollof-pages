@@ -260,8 +260,9 @@ async function amazonCategories(
   const options = new Set<string>();
   for (const f of found) {
     options.add(f.path);
-    const here = await w.page(f.nodes[f.nodes.length - 1].id);
-    if (!here.leaf) for (const k of here.children) options.add(`${f.path} > ${k.name}`);
+    // if Amazon pushes back here, keep the category and just skip going narrower under it
+    const here = await w.page(f.nodes[f.nodes.length - 1].id).catch(() => null);
+    if (here && !here.leaf) for (const k of here.children) options.add(`${f.path} > ${k.name}`);
   }
   let paths = first;
   if (options.size > found.length) {
@@ -283,7 +284,10 @@ async function amazonCategories(
   type Row = RealCategory & { first?: number; tenth?: number };
   const rows: Row[] = [...kindle, ...books];
   if (withSales) {
+    // sales take three page reads per category; past this point the author waits too long, so the rest go without
+    const until = Date.now() + 25_000;
     for (const r of rows) {
+      if (Date.now() > until || signal.aborted) break;
       try {
         const cw = categoryWalker(undefined, signal, r.store);
         const pg = await cw.page(r.nodes[r.nodes.length - 1].id);
