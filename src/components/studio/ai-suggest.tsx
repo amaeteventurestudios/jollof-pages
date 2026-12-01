@@ -10,10 +10,14 @@ import { cn } from "@/lib/utils";
 type State = { at: "idle" } | { at: "loading" } | { at: "items"; items: string[]; details?: string[]; kept?: boolean; filled?: boolean } | { at: "error"; error: string; setup?: boolean };
 
 const THINKING = ["Reading your book", "Thinking like a reader", "Trying a few ideas", "Picking the best ones"];
+const WRITING = ["Reading your title, subtitle and description", "Searching Amazon", "Reading what readers type", "Writing around real searches"];
 const SEARCHING = ["Reading your title, subtitle and description", "Searching Amazon", "Reading what readers type", "Picking the best fits for your book"];
 
 /** Fields filled from Amazon itself rather than made up by a model. */
-const FROM_AMAZON: Partial<Record<SuggestKind, { heading: string; note: string }>> = {
+const FROM_AMAZON: Partial<Record<SuggestKind, { heading: string; note: string; button?: string }>> = {
+  subtitle: { heading: "Subtitles built on Amazon searches", note: "Written for your book around phrases readers really type into Amazon. Under each one: the searches it contains.", button: "Write from Amazon searches" },
+  pitch: { heading: "Hooks built on Amazon searches", note: "Written for your book around phrases readers really type into Amazon.", button: "Write from Amazon searches" },
+  description: { heading: "Descriptions built on Amazon searches", note: "Written for your book with real Amazon searches worked in naturally, never stuffed.", button: "Write from Amazon searches" },
   keywords: { heading: "Phrases people type into Amazon", note: "Real searches from Amazon's Books and Kindle search box, chosen for your book." },
   categories: { heading: "Amazon categories for your book", note: "Real categories from Amazon's Best Sellers lists, narrowest first." },
 };
@@ -21,19 +25,19 @@ const FROM_AMAZON: Partial<Record<SuggestKind, { heading: string; note: string }
 /** Suggestions are kept per book, so a reload or a closed box never means paying for them twice. */
 const keyFor = (bookId: string | undefined, kind: SuggestKind, variant?: string) =>
   bookId ? `jp-suggest:${bookId}:${kind}${FROM_AMAZON[kind] ? ":amazon" : ""}${variant ? `:${variant}` : ""}` : "";
-function readKept(key: string): { items: string[]; picked: string | null } | null {
+function readKept(key: string): { items: string[]; details?: string[]; picked: string | null } | null {
   if (!key) return null;
   try {
-    const v = JSON.parse(localStorage.getItem(key) || "null") as { items?: string[]; picked?: string | null } | null;
-    return v?.items?.length ? { items: v.items, picked: v.picked ?? null } : null;
+    const v = JSON.parse(localStorage.getItem(key) || "null") as { items?: string[]; details?: string[]; picked?: string | null } | null;
+    return v?.items?.length ? { items: v.items, details: v.details, picked: v.picked ?? null } : null;
   } catch {
     return null;
   }
 }
-function writeKept(key: string, items: string[], picked: string | null) {
+function writeKept(key: string, items: string[], picked: string | null, details?: string[]) {
   if (!key) return;
   try {
-    localStorage.setItem(key, JSON.stringify({ items, picked }));
+    localStorage.setItem(key, JSON.stringify({ items, picked, details }));
   } catch {
     // storage full or blocked: suggestions still work, they just aren't kept
   }
@@ -120,7 +124,7 @@ export function AiSuggest({
     const kept = autoFill ? null : readKept(key);
     if (kept) {
       setPicked(kept.picked);
-      setState({ at: "items", items: kept.items, kept: true });
+      setState({ at: "items", items: kept.items, details: kept.details, kept: true });
     } else ask();
   }
 
@@ -137,7 +141,7 @@ export function AiSuggest({
       const body = (await res.json().catch(() => ({}))) as { items?: string[]; details?: string[]; error?: string; setup?: boolean };
       if (!res.ok || !body.items) setState({ at: "error", error: body.error || `Request failed (${res.status}).`, setup: body.setup });
       else {
-        writeKept(key, body.items, null);
+        writeKept(key, body.items, null, body.details);
         const filled = Boolean(autoFill && onPickAll);
         if (filled) onPickAll!(body.items);
         setState({ at: "items", items: body.items, details: body.details, filled });
@@ -150,13 +154,13 @@ export function AiSuggest({
   function use(item: string) {
     onPick(item);
     setPicked(item);
-    if (state.at === "items") writeKept(key, state.items, item);
+    if (state.at === "items") writeKept(key, state.items, item, state.details);
   }
 
   const long = kind === "description" || kind === "cover";
   const what = SUGGEST[kind].label;
   const amazon = FROM_AMAZON[kind];
-  const steps = amazon ? SEARCHING : THINKING;
+  const steps = amazon?.button ? WRITING : amazon ? SEARCHING : THINKING;
   return (
     <div ref={box} className={cn("relative inline-block", className)}>
       <button
@@ -167,7 +171,7 @@ export function AiSuggest({
         className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium text-primary hover:bg-primary-soft [&_svg]:size-3.5"
       >
         {state.at === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : amazon ? <Search aria-hidden /> : <Sparkles aria-hidden />}
-        {label ?? (amazon ? "Find on Amazon" : "Suggest")}
+        {label ?? amazon?.button ?? (amazon ? "Find on Amazon" : "Suggest")}
       </button>
       {open && (
         <div
@@ -215,11 +219,11 @@ export function AiSuggest({
               <button
                 type="button"
                 onClick={ask}
-                title={amazon ? "Search Amazon again (uses your AI to read the book)" : "Get new ideas (uses your AI)"}
-                aria-label={amazon ? "Search again" : "Get new ideas"}
+                title={amazon?.button ? "Write new ones from the same Amazon searches (uses your AI)" : amazon ? "Search Amazon again (uses your AI to read the book)" : "Get new ideas (uses your AI)"}
+                aria-label={amazon?.button ? "Write again" : amazon ? "Search again" : "Get new ideas"}
                 className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-[12.5px] font-medium text-ink-2 hover:border-primary/50 hover:text-primary"
               >
-                <RefreshCw className="size-3.5" /> {amazon ? "Search again" : "New ideas"}
+                <RefreshCw className="size-3.5" /> {amazon?.button ? "Write again" : amazon ? "Search again" : "New ideas"}
               </button>
             )}
             <button type="button" onClick={() => setState({ at: "idle" })} aria-label="Close" className="grid size-8 place-items-center rounded-md text-soft hover:bg-muted hover:text-ink">

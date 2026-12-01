@@ -195,3 +195,25 @@ describe("rank to sales", () => {
     expect(perDayText(237)).toBe("about 250 a day");
   });
 });
+
+describe("writing around real searches", () => {
+  const pool = [
+    { phrase: "confidence for women", hits: 3 },
+    { phrase: "self esteem workbook", hits: 2 },
+    { phrase: "confidence for women over 40", hits: 1 },
+    { phrase: "anxiety", hits: 1 },
+  ];
+  it("finds whole searches word for word and keeps the longest", async () => {
+    const { phrasesIn } = await import("../src/lib/amazon-searches");
+    expect(phrasesIn("Real Confidence for Women Over 40: a Self-Esteem Workbook", pool)).toEqual([
+      "confidence for women over 40",
+      "self esteem workbook",
+    ]);
+    expect(phrasesIn("Confident women win", pool)).toEqual([]);
+  });
+  it("checks KDP's 200 characters for title and subtitle", async () => {
+    const { fitsKdp } = await import("../src/lib/amazon-searches");
+    expect(fitsKdp("a".repeat(100), "b".repeat(100))).toBe(true);
+    expect(fitsKdp("a".repeat(100), "b".repeat(101))).toBe(false);
+  });
+});
