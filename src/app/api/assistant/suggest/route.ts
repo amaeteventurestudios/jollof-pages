@@ -71,7 +71,9 @@ export async function POST(req: Request) {
   const about = facts.filter((f) => /^Title\b[^:\n]*:/i.test(f)).join("\n").toLowerCase();
   const poolKey = b.bookId ? `${me.id}:${b.bookId}:${createHash("sha1").update(about).digest("hex").slice(0, 12)}` : `${me.id}:`;
   const usesAmazon = b.kind === "keywords" || b.kind === "categories" || (WRITTEN.has(b.kind!) && !keptPool(poolKey));
-  if (usesAmazon && !amazonTurn(me.id)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
+  // out of Amazon runs: the writing buttons still write, just without searches; the finders stop
+  const amazonOk = !usesAmazon || amazonTurn(me.id);
+  if (!amazonOk && !WRITTEN.has(b.kind!)) return json({ error: "That's a lot of Amazon searches in a short time. Give it ten minutes and try again." }, 429);
 
   const system = [
     "You help authors publish their books in Jollof Pages. You make suggestions the author chooses from.",
@@ -91,7 +93,7 @@ export async function POST(req: Request) {
   };
   try {
     if (b.kind === "keywords") return json({ items: await amazonKeywords(facts, run, req.signal, poolKey), source: "amazon" });
-    if (WRITTEN.has(b.kind!)) return json({ ...(await amazonWritten(b.kind!, facts, run, req.signal, poolKey)), source: "amazon" });
+    if (WRITTEN.has(b.kind!)) return json({ ...(await amazonWritten(b.kind!, facts, run, req.signal, amazonOk ? poolKey : null)), source: "amazon" });
     // sales numbers mean reading Amazon's book pages; only the owner's own accounts do that for now
     if (b.kind === "categories") return json({ ...(await amazonCategories(facts, run, req.signal, await isAdmin(me.email))), source: "amazon" });
     const ask = b.kind === "cover" ? coverIdeasAsk(String(b.options?.style ?? ""), String(b.options?.target ?? "front"), spec.count) : spec.ask;
@@ -189,10 +191,10 @@ async function amazonWritten(
   facts: string[],
   run: (sys: string, prompt: string) => Promise<string>,
   signal: AbortSignal,
-  poolKey: string,
+  poolKey: string | null,
 ): Promise<{ items: string[]; details: string[] }> {
   // if Amazon is unreachable or has nothing on this subject, the author still gets options, marked as such
-  const pool = await searchPool(facts, run, signal, poolKey).catch((e) => {
+  const pool = poolKey === null ? ([] as Pool) : await searchPool(facts, run, signal, poolKey).catch((e) => {
     if (signal.aborted) throw e;
     return [] as Pool;
   });
