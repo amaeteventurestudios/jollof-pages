@@ -61,7 +61,8 @@ function checkBlocked(html: string) {
  */
 export function readPage(html: string, store: StoreKey = "books"): Page {
   checkBlocked(html);
-  const p = STORES[store].path.replace(/-/g, "\\-");
+  // every character that means something in a pattern, backslash included
+  const p = STORES[store].path.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&");
   const children: Node[] = [];
   const re = new RegExp(
     `/zgbs/${p}/(\\d+)/ref=zg_bs_nav_${p}_\\d+[^"]*"[^>]*>([^<]{1,120})<`,
