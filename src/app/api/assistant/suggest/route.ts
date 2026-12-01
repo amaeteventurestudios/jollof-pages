@@ -191,7 +191,11 @@ async function amazonWritten(
   signal: AbortSignal,
   poolKey: string,
 ): Promise<{ items: string[]; details: string[] }> {
-  const pool = await searchPool(facts, run, signal, poolKey);
+  // if Amazon is unreachable or has nothing on this subject, the author still gets options, marked as such
+  const pool = await searchPool(facts, run, signal, poolKey).catch((e) => {
+    if (signal.aborted) throw e;
+    return [] as Pool;
+  });
   const title = (facts.find((f) => f.startsWith("Title (as typed):")) ?? facts.find((f) => f.startsWith("Title:")) ?? "").replace(/^[^:]*:\s*/, "").trim();
   const count = SUGGEST[kind].count;
   const sys = [
@@ -200,10 +204,10 @@ async function amazonWritten(
     `Answer with a JSON array of exactly ${count} strings and nothing else: no preamble, no numbering, no markdown.`,
   ].join(" ");
   const list = pool.slice(0, 60).map((p) => `- ${p.phrase}`).join("\n");
-  const raw = parseList(
-    await run(sys, `${facts.join("\n\n")}\n\nThese are real searches people typed into Amazon's book and Kindle stores, most common first:\n${list}\n\nUse only the searches that this book honestly answers. ${WRITE_ASK[kind]!(title)}`),
-    count + 2,
-  );
+  const prompt = pool.length
+    ? `${facts.join("\n\n")}\n\nThese are real searches people typed into Amazon's book and Kindle stores, most common first:\n${list}\n\nUse only the searches that this book honestly answers. ${WRITE_ASK[kind]!(title)}`
+    : `${facts.join("\n\n")}\n\n${SUGGEST[kind].ask}${kind === "subtitle" && title ? ` Title and subtitle together must stay under 200 characters; the title is "${title}".` : ""}`;
+  const raw = parseList(await run(sys, prompt), count + 2);
   const items = raw
     .map((t) => (kind === "subtitle" ? t.replace(/^[:\s]+/, "").replace(/\.$/, "").trim() : t))
     .filter((t) => kind !== "subtitle" || fitsKdp(title, t))
@@ -216,7 +220,11 @@ async function amazonWritten(
     items: items.map((i) => i.t),
     details: items.map(({ t, found }) =>
       [
-        found.length ? `Real Amazon searches in it: ${found.map((f) => `"${f}"`).join(", ")}` : "No exact Amazon search in this one.",
+        !pool.length
+          ? "Amazon's searches couldn't be read this time, so this one is written without them."
+          : found.length
+            ? `Real Amazon searches in it: ${found.map((f) => `"${f}"`).join(", ")}`
+            : "No exact Amazon search in this one.",
         kind === "subtitle" && title ? `${title.length + t.length} of 200 characters with the title.` : "",
       ]
         .filter(Boolean)
