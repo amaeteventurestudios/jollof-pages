@@ -3,7 +3,8 @@ import { serverPb } from "@/lib/pb-server";
 import { bearer } from "@/lib/server/load-book";
 import { caller } from "@/lib/server/credits";
 import { linkConfigured, signCoverLink } from "@/lib/server/studio-link";
-import type { Book } from "@/lib/types";
+import { adminPb } from "@/lib/server/credits";
+import type { Book, CoverStudio } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,8 +18,15 @@ export async function POST(req: Request) {
   if (!bookId) return NextResponse.json({ error: "bookId is required" }, { status: 400 });
   const book = await serverPb(me.token)
     .collection("books")
-    .getOne<Book>(bookId, { fields: "id,owner" })
+    .getOne<Book>(bookId, { fields: "id,owner,cover_studio" })
     .catch(() => null);
   if (!book || book.owner !== me.id) return NextResponse.json({ error: "Book not found or not yours." }, { status: 404 });
+  // The writer is opening Studio from the book themselves: the next Studio account to use the link is theirs.
+  const studio = (book.cover_studio ?? {}) as CoverStudio;
+  if (studio.studioUser) {
+    const { studioUser: _old, ...rest } = studio;
+    void _old;
+    await (await adminPb()).collection("books").update(book.id, { cover_studio: rest });
+  }
   return NextResponse.json({ link: signCoverLink(me.id, book.id) });
 }

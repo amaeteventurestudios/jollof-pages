@@ -46,8 +46,9 @@ export async function POST(req: Request) {
     const size = imageSize(bytes);
     const check = checkEbookCover({ width: size?.width ?? 0, height: size?.height ?? 0, type: front.type, bytes: front.size });
     results.ebook = check;
-    if (!check.ok) return NextResponse.json({ error: `The ebook cover wasn't saved. ${check.problems.join(" ")}`, results }, { status: 422 });
-    fd.append("cover", new File([bytes as BlobPart], `${name}-cover.jpg`, { type: front.type || "image/jpeg" }));
+    // a front that fails is left out, but a wrap sent with it is still kept
+    if (!check.ok && !(wrap instanceof File)) return NextResponse.json({ error: `The ebook cover wasn't saved. ${check.problems.join(" ")}`, results }, { status: 422 });
+    if (check.ok) fd.append("cover", new File([bytes as BlobPart], `${name}-cover.jpg`, { type: front.type || "image/jpeg" }));
   }
 
   if (wrap instanceof File) {
@@ -59,6 +60,7 @@ export async function POST(req: Request) {
     } catch {
       return NextResponse.json({ error: "The cover PDF could not be read." }, { status: 422 });
     }
+    if (pdf.getPageCount() === 0) return NextResponse.json({ error: "The cover PDF has no pages." }, { status: 422 });
     const first = pdf.getPage(0);
     const { width, height } = first.getSize();
     const chapters = await admin

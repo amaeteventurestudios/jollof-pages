@@ -101,7 +101,10 @@ export function StudioCoverCard({ ws, binding, pages, design }: { ws: Workspace;
       let design_ = entry?.design;
       if (!design_) {
         design_ = newDesignId();
-        await ws.saveBook({ cover_studio: { ...studio, [binding]: { ...(entry ?? {}), design: design_ } } });
+        // studioUser was just cleared by the server for the new link; don't write the old one back
+        const { studioUser: _old, ...rest } = studio;
+        void _old;
+        await ws.saveBook({ cover_studio: { ...rest, [binding]: { ...(entry ?? {}), design: design_ } } });
       }
       const f = bookFormat(book);
       const ed = printEdition(f, binding);
