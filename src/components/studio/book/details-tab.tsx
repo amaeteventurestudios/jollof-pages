@@ -178,6 +178,7 @@ export function DetailsTab({ ws }: { ws: Workspace }) {
             <span className="text-sm font-medium">Keywords</span>
             <AiSuggest
               kind="keywords"
+              label="Suggest (what people type into Amazon)"
               bookId={book.id}
               context={typed}
               onPick={(v) => {
