@@ -86,4 +86,8 @@ describe("cover ideas per style", () => {
     expect(buildCoverPrompt({ ...base, style: "type" })).toContain(LETTERING_MARK);
     expect(buildCoverPrompt({ ...base, style: "photo" })).not.toContain(LETTERING_MARK);
   });
+  it("never asks for big lettering on a type-led back cover", () => {
+    expect(coverIdeasAsk("type", "back", 3)).not.toMatch(/huge, heavy title lettering/);
+    expect(buildCoverPrompt({ ...base, target: "back", style: "type" })).not.toMatch(/huge, heavy title lettering/);
+  });
 });

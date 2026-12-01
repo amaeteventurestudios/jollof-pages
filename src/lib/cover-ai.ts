@@ -172,6 +172,9 @@ export const STYLES = [
 export type StyleId = (typeof STYLES)[number]["id"];
 
 const styleOf = (id: string): CoverStyle => STYLES.find((s) => s.id === id) ?? STYLES[0];
+/** The look asked for on a side: a back cover never takes a type-led style's lettering, only its colours and accents. */
+const lookFor = (s: CoverStyle, target: string) =>
+  target === "back" && s.typeLed ? `a plain background in the front cover's colours with, at most, one or two of its small graphic accents (${s.label.toLowerCase()} style, but no lettering)` : s.text;
 /** The title lettering is the design, so the picture must carry the words. */
 export const isTypeLed = (id: string) => Boolean(styleOf(id).typeLed);
 
@@ -183,7 +186,7 @@ export function coverIdeasAsk(styleId: string, target: string, count: number): s
   const s = styleOf(styleId);
   if (target === "back") {
     return [
-      `Suggest ${count} different ideas for the BACK cover background, in this style: ${s.label}, ${s.text}.`,
+      `Suggest ${count} different ideas for the BACK cover background: ${lookFor(s, "back")}.`,
       "It sits behind a paragraph of text and a barcode, so it must be quiet and low in detail, carrying on the front cover's colours and motifs (a soft continuation of the pattern, one small motif, a gentle colour field).",
       "One or two sentences each. No words in the picture.",
     ].join(" ");
@@ -230,7 +233,7 @@ export const LETTERING_MARK = "on the cover, large, clear and spelled exactly as
 
 /** The starting prompt the Desk writes for the writer, who can then edit it. */
 export function buildCoverPrompt(p: PromptInput): string {
-  const style = styleOf(p.style).text;
+  const style = lookFor(styleOf(p.style), p.target);
   const typeLed = p.target === "front" && isTypeLed(p.style);
   const parts: string[] = [];
   const about = p.book.description ? ` The book is about: ${firstSentences(p.book.description)}` : "";
