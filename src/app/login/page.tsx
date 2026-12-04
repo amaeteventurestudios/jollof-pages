@@ -16,7 +16,7 @@ function LoginForm() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const next = params.get("next");
-  const target = next && /^\/(desk|invite|join)(\/|$)/.test(next) ? next : "/desk";
+  const target = next && /^\/(desk|invite|join)(\/|\?|$)/.test(next) ? next : "/desk";
 
   return (
     <div className="auth-card p-6 sm:p-9">
