@@ -7,9 +7,11 @@ export function storypotImportUrl(raw: string | null): URL | null {
   if (!raw) return null;
   try {
     const u = new URL(raw);
-    const ours = u.protocol === "https:" && (u.hostname === "jollofpages.com" || u.hostname.endsWith(".jollofpages.com"));
-    const local = u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname);
-    return ours || local ? u : null;
+    // only Storypot's own hand-off links; a local Storypot only while developing
+    const handoff = u.pathname.startsWith("/api/handoff/");
+    const ours = u.protocol === "https:" && u.hostname === "storypot.jollofpages.com";
+    const local = process.env.NODE_ENV !== "production" && u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname);
+    return handoff && (ours || local) ? u : null;
   } catch {
     return null;
   }

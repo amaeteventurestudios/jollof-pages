@@ -81,10 +81,10 @@ export default function StudioHome() {
     if (!raw || guest) return;
     window.history.replaceState(null, "", window.location.pathname);
     (async () => {
-      const { storypotImportUrl, fetchStorypotManuscript } = await import("@/lib/import/from-storypot");
-      const url = storypotImportUrl(raw);
-      if (!url) return setImportError("That import link is not from Storypot.");
       try {
+        const { storypotImportUrl, fetchStorypotManuscript } = await import("@/lib/import/from-storypot");
+        const url = storypotImportUrl(raw);
+        if (!url) return setImportError("That import link is not from Storypot.");
         setDropped(await fetchStorypotManuscript(url, params.get("title")));
         setDialog("import");
       } catch (e) {

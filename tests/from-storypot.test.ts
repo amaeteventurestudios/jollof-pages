@@ -6,6 +6,8 @@ describe("import from Storypot", () => {
     expect(storypotImportUrl("https://storypot.jollofpages.com/api/handoff/a/b")?.hostname).toBe("storypot.jollofpages.com");
     expect(storypotImportUrl("http://localhost:4700/api/handoff/a/b")).not.toBeNull();
     expect(storypotImportUrl("https://evil.example.com/x")).toBeNull();
+    expect(storypotImportUrl("https://jollofpages.com/api/handoff/a/b")).toBeNull();
+    expect(storypotImportUrl("https://storypot.jollofpages.com/other/path")).toBeNull();
     expect(storypotImportUrl("https://jollofpages.com.evil.com/x")).toBeNull();
     expect(storypotImportUrl("http://storypot.jollofpages.com/x")).toBeNull();
     expect(storypotImportUrl("javascript:alert(1)")).toBeNull();
