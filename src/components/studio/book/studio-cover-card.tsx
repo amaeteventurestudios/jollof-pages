@@ -31,7 +31,7 @@ function newDesignId(): string {
 }
 
 /** The back-cover blurb: the one-line hook, then the description, cut at a sentence to fit the back. */
-function blurbOf(pitch: string, description: string, max = 1100): string {
+export function blurbOf(pitch: string, description: string, max = 1100): string {
   const text = [pitch.trim(), description.trim()].filter(Boolean).join("\n\n");
   if (text.length <= max) return text;
   const cut = text.slice(0, max);
@@ -189,7 +189,7 @@ export function StudioCoverCard({ ws, binding, pages, design }: { ws: Workspace;
 }
 
 /** The cover as it came back from Jollof Studio: the ebook front, or a picture of the whole print wrap. */
-export function StudioCoverPreview({ book, mode, g, pages, onDeskDesigner }: { book: Book; mode: "ebook" | "print" | "hardcover"; g: CoverGeometry; pages: number; onDeskDesigner: () => void }) {
+export function StudioCoverPreview({ book, mode, g, pages, onDeskDesigner }: { book: Book; mode: "ebook" | "print" | "hardcover"; g: CoverGeometry; pages: number; onDeskDesigner?: () => void }) {
   const hard = mode === "hardcover";
   const entry = ((book.cover_studio ?? {}) as CoverStudio)[hard ? "hardcover" : "paperback"];
   const wrapFile = hard ? book.cover_hardcover : book.cover_full;
@@ -203,9 +203,11 @@ export function StudioCoverPreview({ book, mode, g, pages, onDeskDesigner }: { b
             : `Your ${hard ? "hardcover" : "paperback"} cover from Jollof Studio: back, ${inches(g.spine, 4)} spine and front.`}
           {entry?.sentAt ? ` Sent ${ago(entry.sentAt)}.` : ""}
         </p>
-        <button type="button" onClick={onDeskDesigner} className="text-soft underline-offset-2 hover:underline">
-          Use the Desk designer instead
-        </button>
+        {onDeskDesigner && (
+          <button type="button" onClick={onDeskDesigner} className="text-soft underline-offset-2 hover:underline">
+            Use the Desk designer instead
+          </button>
+        )}
       </div>
       <div className="flex justify-center rounded-md bg-paper p-4">
         {mode === "ebook" ? (
