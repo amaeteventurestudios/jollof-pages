@@ -40,6 +40,7 @@ export default function StudioHome() {
   const [books, setBooks] = useState<Book[] | null>(null);
   const [logs, setLogs] = useState<WritingLog[]>([]);
   const [error, setError] = useState("");
+  const [importError, setImportError] = useState("");
   // a book they typed on the homepage before signing up opens straight away
   const [pending] = useState<PendingBook | null>(() => {
     try {
@@ -73,6 +74,24 @@ export default function StudioHome() {
   const langs = [...new Set((books ?? []).map((b) => b.language || "en"))].sort((a, b) => (a === "en" ? -1 : b === "en" ? 1 : languageName(a).localeCompare(languageName(b))));
   // drop a manuscript anywhere on the page to import it
   const [dropped, setDropped] = useState<File | null>(null);
+  // a book sent from Storypot (?import=): fetched and opened in Import a manuscript, for the writer to confirm
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get("import");
+    if (!raw || guest) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    (async () => {
+      try {
+        const { storypotImportUrl, fetchStorypotManuscript } = await import("@/lib/import/from-storypot");
+        const url = storypotImportUrl(raw);
+        if (!url) return setImportError("That import link is not from Storypot.");
+        setDropped(await fetchStorypotManuscript(url, params.get("title")));
+        setDialog("import");
+      } catch (e) {
+        setImportError(errorMessage(e));
+      }
+    })();
+  }, [guest]);
   useEffect(() => {
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
     const over = (e: DragEvent) => {
@@ -199,6 +218,7 @@ export default function StudioHome() {
         )}
 
         {error && <p className="mt-6 rounded bg-danger-soft p-3 text-sm text-destructive">Could not load your books: {error}</p>}
+        {importError && <p className="mt-6 rounded bg-danger-soft p-3 text-sm text-destructive">Could not bring in the book from Storypot: {importError}</p>}
 
         {books === null && !error ? (
           <p className="mt-10 text-soft" role="status">

@@ -28,8 +28,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const client = pb();
+    // a manuscript sent from Storypot (?import=) survives the sign-in
+    const back = path + (/[?&]import=/.test(window.location.search) ? window.location.search : "");
     if (!client.authStore.isValid) {
-      router.replace(`/login?next=${encodeURIComponent(path)}`);
+      router.replace(`/login?next=${encodeURIComponent(back)}`);
       return;
     }
     (async () => {
@@ -50,7 +52,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         if (auth.record.access === "collaborator" && !COLLABORATOR_PAGES.test(path)) router.replace("/desk");
       } catch {
         client.authStore.clear();
-        router.replace(`/login?next=${encodeURIComponent(path)}`);
+        router.replace(`/login?next=${encodeURIComponent(back)}`);
       }
     })();
     // only on first mount
