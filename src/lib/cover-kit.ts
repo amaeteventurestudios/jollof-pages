@@ -176,12 +176,14 @@ export function preflight(p: PreflightInput): Check[] {
 }
 
 /** Ready-to-paste instructions for an image tool. */
-export function artPrompts(spec: ArtSpec, book: { title: string; subtitle?: string; author: string }, withLettering: boolean) {
+export function artPrompts(spec: ArtSpec, book: { title: string; subtitle?: string; author: string; genre?: string }, withLettering: boolean) {
+  // the book's own genre, from its categories; a plain "book" when it has none yet
+  const kind = book.genre?.trim() ? `${/^[aeiou]/i.test(book.genre.trim()) ? "an" : "a"} ${book.genre.trim().toLowerCase()} book` : "a book";
   const edge = spec.front.edgePercent + 1;
   const common = `Flat full-bleed artwork only: no border, no frame, no mockup, no 3D book, no shadow around it. Portrait, ${spec.front.ratio} aspect ratio, as large as you can make it. Keep faces, words and important detail at least ${edge}% in from every edge, because the printer trims there.`;
   const front = withLettering
-    ? `Design the front cover of a non-fiction book. Title: "${book.title}".${book.subtitle ? ` Subtitle: "${book.subtitle}".` : ""} Author: "${book.author}". Set the title large and readable, spelled exactly as given. ${common}`
-    : `Create the artwork for the front cover of a non-fiction book called "${book.title}". Do not include any text, letters or numbers: the title is added later. Leave calm space in the top third for the title. ${common}`;
+    ? `Design the front cover of ${kind}. Title: "${book.title}".${book.subtitle ? ` Subtitle: "${book.subtitle}".` : ""} Author: "${book.author}". Set the title large and readable, spelled exactly as given. ${common}`
+    : `Create the artwork for the front cover of ${kind} called "${book.title}". Do not include any text, letters or numbers: the title is added later. Leave calm space in the top third for the title. ${common}`;
   const back = `Create the matching back cover artwork for the same book, in the same style and colours as the front. Keep it quiet and low in detail, because a paragraph of text sits on top of it. Leave the bottom-right corner plain: a barcode goes there. No text, letters or numbers. ${common}`;
   return { front, back };
 }

@@ -5,7 +5,8 @@ import { checkCoverSheet, checkEbookCover, editionSheet } from "@/lib/cover-chec
 import { adminPb } from "@/lib/server/credits";
 import { linkedBook } from "@/lib/server/cover-link-book";
 import { slugify } from "@/lib/slug";
-import type { CoverStudio } from "@/lib/types";
+import type { Book, CoverStudio } from "@/lib/types";
+import { parseSeriesLook } from "@/lib/series-look";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +23,7 @@ const WRAP_MAX = 50 * 1024 * 1024;
  *   wrap     the full sheet as a one-page PDF: becomes the paperback or hardcover cover PDF
  *   preview  a small JPEG of the whole wrap, shown on the Cover tab
  *   design   Studio's design id, and url, a link back to it
+ *   look     the cover's look (layout, style, series settings), shared with the series' other books
  * Each file is checked the way KDP's uploader would check it before it is kept.
  */
 export async function POST(req: Request) {
@@ -87,10 +89,21 @@ export async function POST(req: Request) {
   const url = String(form.get("url") ?? "");
   const entry = { ...(prev[edition] ?? {}), ...(design ? { design } : {}), ...(/^https:\/\//.test(url) ? { url: url.slice(0, 300) } : {}), sentAt: now };
   fd.append("cover_studio", JSON.stringify({ ...prev, [edition]: entry }));
+  // the cover's look: kept on this book and every book in its series, so they open in it too
+  const look = parseSeriesLook(form.get("look"));
+  if (look) fd.append("cover_design", JSON.stringify({ ...((book.cover_design as object | null) ?? {}), look }));
   try {
     await admin.collection("books").update(book.id, fd);
   } catch (e) {
     return NextResponse.json({ error: `Jollof Pages couldn't save the cover: ${e instanceof Error ? e.message : String(e)}` }, { status: 500 });
+  }
+  if (look && book.series?.trim()) {
+    const others = await admin
+      .collection("books")
+      .getFullList<Book>({ filter: admin.filter("owner = {:o} && series = {:s} && id != {:id}", { o: book.owner, s: book.series.trim(), id: book.id }), fields: "id,cover_design" })
+      .catch(() => [] as Book[]);
+    // a series look never stops the cover itself from saving
+    await Promise.all(others.map((b) => admin.collection("books").update(b.id, { cover_design: { ...((b.cover_design as object | null) ?? {}), look } }).catch(() => undefined)));
   }
   return NextResponse.json({ ok: true, sentAt: now, results });
 }

@@ -9,6 +9,7 @@ import type { Workspace } from "./workspace";
 import { errorMessage, fileUrl, pb } from "@/lib/pb";
 import { inches, type Binding, type CoverGeometry } from "@/lib/kdp";
 import type { Book } from "@/lib/types";
+import { parseSeriesLook, seriesParams } from "@/lib/series-look";
 import { bookFormat, printEdition, type CoverStudio } from "@/lib/types";
 
 export const STUDIO_URL = (process.env.NEXT_PUBLIC_STUDIO_URL || "https://studio.jollofpages.com").replace(/\/$/, "");
@@ -132,6 +133,18 @@ export function StudioCoverCard({ ws, binding, pages, design }: { ws: Workspace;
       if (design.imageUrl) q.set("art", design.imageUrl);
       if (design.backImageUrl) q.set("backArt", design.backImageUrl);
       if (design.imageUrl && !design.frontText) q.set("lettered", "1");
+      // the series: its saved look (from this book or another in the series), the book's number,
+      // the titles in order, and the back cover's hook, praise and imprint
+      const series = book.series?.trim();
+      const siblings = series
+        ? await pb()
+            .collection("books")
+            .getFullList<Book>({ filter: pb().filter("owner = {:o} && series = {:s} && trashed = ''", { o: book.owner, s: series }), fields: "id,title,series_number,cover_design", requestKey: null })
+            .catch(() => [] as Book[])
+        : [];
+      const lookOf = (b: Pick<Book, "cover_design">) => parseSeriesLook((b.cover_design as { look?: unknown } | null)?.look);
+      const look = lookOf(book) ?? siblings.map(lookOf).find(Boolean) ?? null;
+      for (const [k, v] of Object.entries(seriesParams(book, siblings, look))) q.set(k, v);
       const url = `${STUDIO_URL}/design/${design_}?${q}`;
       if (tab) tab.location.href = url;
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Jollof Studio is another site
