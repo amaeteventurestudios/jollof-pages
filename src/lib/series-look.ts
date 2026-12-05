@@ -87,7 +87,7 @@ export function seriesParams(book: BookLike, siblings: { id: string; title: stri
     q.look = `${look.layout}.${look.style}`;
     if (look.motif) q.motif = look.motif;
     if (look.perSeason) q.perSeason = String(look.perSeason);
-    if (look.seasons?.length) q.seasons = look.seasons.map((s) => s.replace(/\|/g, " ")).join("|");
+    if (look.seasons?.length) q.seasons = look.seasons.map((s) => s.replace(/\|/g, " ")).join("|").slice(0, 1200);
   }
   const genre = look?.genre || genreOf(book.categories);
   if (genre) q.genre = genre;
