@@ -150,7 +150,7 @@ export function CoverKit({
 }: {
   g: CoverGeometry;
   slug: string;
-  book: { title: string; subtitle?: string; author: string };
+  book: { title: string; subtitle?: string; author: string; genre?: string };
   lettering: boolean;
   checks: PreflightCheck[];
 }) {
