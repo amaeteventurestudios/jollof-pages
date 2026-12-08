@@ -135,7 +135,7 @@ export const COPYRIGHT_TEMPLATES: { id: string; label: string; hint: string }[] 
   { id: "fiction", label: "General fiction copyright", hint: "Adds the standard \"this is a work of fiction\" disclaimer." },
   { id: "nonfiction", label: "General nonfiction copyright", hint: "Adds a disclaimer that the book is not professional advice." },
   { id: "public_domain", label: "Public domain copyright", hint: "For a classic text: the original is free to use, your edition is yours." },
-  { id: "ai_human", label: "AI/Human written copyright", hint: "Says how AI helped and that a person wrote and approved every word." },
+  { id: "ai_human", label: "AI/Human written copyright", hint: "Says how AI helped and that a person wrote and approved every word. Fits fiction and nonfiction." },
 ];
 
 const RESERVED =
@@ -172,7 +172,7 @@ function copyrightText(template: string, ctx: TemplateContext): string {
       case "public_domain":
         return [
           `${ctx.title} was first published before copyright protection applied to it, and the original text is in the public domain.`,
-          `This edition, including its design, introduction, notes and any corrections, is copyright © ${ctx.year} ${ctx.author}. All rights in this edition are reserved.`,
+          `This edition, including its design, introduction, notes and any corrections, is copyright © ${ctx.year} ${ctx.imprint}. All rights in this edition are reserved.`,
           ...isbns,
           imprint,
         ];
@@ -180,8 +180,7 @@ function copyrightText(template: string, ctx: TemplateContext): string {
         return [
           notice,
           RESERVED,
-          "This book was written by a human author with help from AI writing tools. The author planned the story, directed every draft, and reviewed, edited and approved every word. All characters, events and ideas are the author's own creative choices.",
-          "This is a work of fiction. Any resemblance to actual persons, living or dead, or actual events is purely coincidental.",
+          "This book was written by a human author with help from AI writing tools. The author planned the book, directed every draft, and reviewed, edited and approved every word. Its content and ideas are the author's own creative choices.",
           ...isbns,
           imprint,
           "First edition",

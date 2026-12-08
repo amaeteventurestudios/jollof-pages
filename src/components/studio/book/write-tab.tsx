@@ -212,6 +212,7 @@ export function WriteTab({ ws }: { ws: Workspace }) {
    */
   async function importChapters(file: File) {
     await flush();
+    let added = 0;
     try {
       const { fileToElements } = await import("@/lib/import/formats");
       const elements = await fileToElements(file, async (blob, type) => {
@@ -222,13 +223,20 @@ export function WriteTab({ ws }: { ws: Workspace }) {
       });
       const single = new Set(["title_page", "copyright", "contents"]);
       const fresh = elements.filter((el) => !(single.has(el.kind) && chapters.some((c) => c.kind === el.kind)));
-      if (!fresh.length) return alert("No chapters were found in that file.");
+      if (!fresh.length) return alert(elements.length ? "Everything in that file is already in this book." : "No chapters were found in that file.");
       const next: Record<Section, number> = { front: 0, body: 0, back: 0 };
       for (const s of Object.keys(next) as Section[]) next[s] = Math.max(-1, ...chapters.filter((c) => c.section === s).map((c) => c.order)) + 1;
-      for (const el of fresh) {
-        const created = await ws.track(createChapter(book, { kind: el.kind, title: el.title, order: next[el.section]++, content: el.content }));
-        setChapters((all) => [...all, created]);
-        setActiveId(created.id);
+      try {
+        for (const el of fresh) {
+          const created = await ws.track(createChapter(book, { kind: el.kind, title: el.title, order: next[el.section]++, content: el.content }));
+          added++;
+          setChapters((all) => [...all, created]);
+          setActiveId(created.id);
+        }
+      } catch (e) {
+        // the ones already added stay; say how many so the writer does not import them twice
+        alert(`Added ${added} of ${fresh.length} chapters, then an error stopped the import: ${errorMessage(e)}. Check the list before importing again.`);
+        return;
       }
     } catch (e) {
       alert(`Could not import: ${errorMessage(e)}`);
