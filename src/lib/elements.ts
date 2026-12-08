@@ -171,7 +171,7 @@ function copyrightText(template: string, ctx: TemplateContext): string {
         ];
       case "public_domain":
         return [
-          `The original text of ${ctx.title} is in the public domain.`,
+          `The original text of ${ctx.title || "this book"} is in the public domain.`,
           `This edition, including its design, introduction, notes and any corrections, is copyright © ${ctx.year} ${ctx.imprint || ctx.author}. All rights in this edition are reserved.`,
           ...isbns,
           imprint,
