@@ -24,7 +24,9 @@ const KIND_PATTERNS: [RegExp, string][] = [
   [/^introduction/i, "introduction"],
   [/^part\s+([ivxlc]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i, "part"],
   [/^conclusion/i, "conclusion"],
-  [/^(epilogue|afterword)/i, "afterword"],
+  [/^prologue\b/i, "prologue"],
+  [/^epilogue\b/i, "epilogue"],
+  [/^afterword/i, "afterword"],
   [/^acknowledg/i, "acknowledgments"],
   [/^about the author/i, "about_author"],
   [/^(also by|other books)/i, "also_by"],
@@ -34,10 +36,9 @@ const KIND_PATTERNS: [RegExp, string][] = [
   [/^(resources|further reading)/i, "resources"],
 ];
 
-export function guessKind(title: string, seenBody: boolean): string {
+export function guessKind(title: string): string {
   const t = title.trim();
   for (const [re, kind] of KIND_PATTERNS) if (re.test(t)) return kind;
-  if (!seenBody && /^(prologue)/i.test(t)) return "introduction";
   return "chapter";
 }
 
@@ -125,11 +126,9 @@ export function htmlToElements(html: string, prepare?: (root: HTMLElement) => vo
   if (current.title || current.parts.join("").trim()) chunks.push({ title: current.title, html: current.parts.join("") });
 
   const extensions = manuscriptExtensions();
-  let seenBody = false;
   return chunks.map((c, i) => {
-    const kind = c.title ? guessKind(c.title, seenBody) : i === 0 ? "introduction" : "chapter";
+    const kind = c.title ? guessKind(c.title) : i === 0 ? "introduction" : "chapter";
     const k = elementKind(kind);
-    if (k.section === "body") seenBody = true;
     const content = generateJSON(c.html || "<p></p>", extensions) as DocNode;
     return {
       kind,

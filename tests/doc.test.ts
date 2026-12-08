@@ -37,10 +37,17 @@ describe("manuscript documents", () => {
   });
 
   it("recognises book parts when importing Word files", () => {
-    expect(guessKind("Acknowledgements", true)).toBe("acknowledgments");
-    expect(guessKind("Introduction", false)).toBe("introduction");
-    expect(guessKind("Chapter 4: Pricing", true)).toBe("chapter");
+    expect(guessKind("Acknowledgements")).toBe("acknowledgments");
+    expect(guessKind("Introduction")).toBe("introduction");
+    expect(guessKind("Chapter 4: Pricing")).toBe("chapter");
     expect(cleanChapterTitle("Chapter 4: Pricing")).toBe("Pricing");
     expect(cleanChapterTitle("Chapter Four")).toBe("Chapter Four");
+  });
+
+  it("keeps a prologue and an epilogue as their own unnumbered pages when importing", () => {
+    expect(guessKind("Prologue")).toBe("prologue");
+    expect(guessKind("Prologue: Odd or Even")).toBe("prologue");
+    expect(guessKind("Epilogue")).toBe("epilogue");
+    expect(guessKind("Afterword")).toBe("afterword");
   });
 });

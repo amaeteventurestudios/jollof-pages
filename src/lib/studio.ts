@@ -150,11 +150,9 @@ export async function createBook(input: { title: string; subtitle?: string; auth
   return book;
 }
 
-export async function createChapter(book: Book, o: { kind: string; title?: string; order: number; content?: DocNode; authorBio?: string; authorName?: string }): Promise<Chapter> {
-  const kind = elementKind(o.kind);
-  const content =
-    o.content ??
-    defaultContent(o.kind, {
+/** A new page's starting words for this book (`template` picks a copyright wording). */
+export function startingContent(book: Book, o: { kind: string; authorBio?: string; authorName?: string; template?: string }): DocNode {
+  return defaultContent(o.kind, {
       title: book.title,
       author: o.authorName || book.expand?.author?.name || "",
       year: new Date().getFullYear(),
@@ -163,7 +161,12 @@ export async function createChapter(book: Book, o: { kind: string; title?: strin
       isbnPaperback: book.isbn_paperback,
       isbnHardcover: book.isbn_hardcover,
       authorBio: o.authorBio ?? book.expand?.author?.bio,
-    });
+    }, o.template);
+}
+
+export async function createChapter(book: Book, o: { kind: string; title?: string; order: number; content?: DocNode; authorBio?: string; authorName?: string; template?: string }): Promise<Chapter> {
+  const kind = elementKind(o.kind);
+  const content = o.content ?? startingContent(book, o);
   return pb()
     .collection("chapters")
     .create<Chapter>({
