@@ -195,12 +195,19 @@ export function WriteTab({ ws }: { ws: Workspace }) {
     let n = chapters.filter((c) => c.kind === "chapter").length + 1;
     try {
       // a copyright template on a book that has its copyright page already rewrites that page instead of adding a second
-      const existing = kind === "copyright" && template ? chapters.find((c) => c.kind === "copyright") : undefined;
+      // (a shared book keeps each page's words on the collab server, so there it is added as a new page instead)
+      const existing = kind === "copyright" && template && !live ? chapters.find((c) => c.kind === "copyright") : undefined;
       if (existing) {
         if (!confirm("This book already has a copyright page. Replace its words with this template?")) return;
         const content = startingContent(book, { kind, template });
+        const was = activeId;
         setActiveId(null);
-        await ws.track(saveChapter(existing, { content, word_count: countWords(content) }));
+        try {
+          await ws.track(saveChapter(existing, { content, word_count: countWords(content) }));
+        } catch (e) {
+          setActiveId(was);
+          throw e;
+        }
         setChapters((all) => all.map((c) => (c.id === existing.id ? { ...c, content, word_count: countWords(content) } : c)));
         setTimeout(() => setActiveId(existing.id), 0);
         return;
