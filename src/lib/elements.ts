@@ -148,7 +148,7 @@ function copyrightText(template: string, ctx: TemplateContext): string {
     ctx.isbnEbook ? `ISBN ${ctx.isbnEbook} (ebook)` : "",
   ];
   const notice = `Copyright © ${ctx.year} ${ctx.author}`;
-  const imprint = `Published by ${ctx.imprint}`;
+  const imprint = ctx.imprint ? `Published by ${ctx.imprint}` : "";
   const lines: string[] = (() => {
     switch (template) {
       case "fiction":
@@ -171,8 +171,8 @@ function copyrightText(template: string, ctx: TemplateContext): string {
         ];
       case "public_domain":
         return [
-          `${ctx.title} was first published before copyright protection applied to it, and the original text is in the public domain.`,
-          `This edition, including its design, introduction, notes and any corrections, is copyright © ${ctx.year} ${ctx.imprint}. All rights in this edition are reserved.`,
+          `The original text of ${ctx.title} is in the public domain.`,
+          `This edition, including its design, introduction, notes and any corrections, is copyright © ${ctx.year} ${ctx.imprint || ctx.author}. All rights in this edition are reserved.`,
           ...isbns,
           imprint,
         ];

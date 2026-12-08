@@ -25,7 +25,7 @@ import { ImagePickerDialog, assetUrl } from "@/components/studio/image-library";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { BackgroundPicker } from "./design-pickers";
 import { BACKGROUNDS } from "@/lib/backgrounds";
-import { createChapter, logWords, refreshBookWordCount, saveChapter, userId } from "@/lib/studio";
+import { createChapter, logWords, refreshBookWordCount, saveChapter, startingContent, userId } from "@/lib/studio";
 import { elementKind } from "@/lib/elements";
 import { themeFor } from "@/lib/themes";
 import { editorBlockCss } from "@/lib/theme-css";
@@ -194,6 +194,25 @@ export function WriteTab({ ws }: { ws: Workspace }) {
     let order = Math.max(-1, ...chapters.filter((c) => c.section === k.section).map((c) => c.order)) + 1;
     let n = chapters.filter((c) => c.kind === "chapter").length + 1;
     try {
+      // a copyright template on a book that has its copyright page already rewrites that page instead of adding a second
+      const existing = kind === "copyright" && template ? chapters.find((c) => c.kind === "copyright") : undefined;
+      if (existing) {
+        if (!confirm("This book already has a copyright page. Replace its words with this template?")) return;
+        const content = startingContent(book, { kind, template });
+        setActiveId(null);
+        await ws.track(saveChapter(existing, { content, word_count: countWords(content) }));
+        setChapters((all) => all.map((c) => (c.id === existing.id ? { ...c, content, word_count: countWords(content) } : c)));
+        setTimeout(() => setActiveId(existing.id), 0);
+        return;
+      }
+      // a prologue opens the body, before the chapters already there
+      const body = chapters.filter((c) => c.section === "body");
+      if (kind === "prologue" && body.length) {
+        const bumped = body.map((c) => ({ ...c, order: c.order + 1 }));
+        setChapters((all) => all.map((c) => bumped.find((b) => b.id === c.id) ?? c));
+        await ws.track(Promise.all(bumped.map((c) => pb().collection("chapters").update(c.id, { order: c.order }))));
+        order = Math.min(...body.map((c) => c.order));
+      }
       for (const title of titles?.length ? titles : [kind === "chapter" ? `Chapter ${n}` : k.label]) {
         const created = await ws.track(createChapter(book, { kind, order: order++, title, template }));
         n++;
