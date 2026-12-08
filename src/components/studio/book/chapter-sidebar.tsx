@@ -11,6 +11,12 @@ import {
   CopyPlus,
   Download,
   Ellipsis,
+  EllipsisVertical,
+  FileUp,
+  Image as ImageIcon,
+  LayoutTemplate,
+  ScrollText,
+  Stamp,
   FileText,
   GripVertical,
   ListTree,
@@ -23,11 +29,12 @@ import {
   Trash2,
   Type,
 } from "lucide-react";
-import { ContextMenu as CM } from "radix-ui";
-import { useMemo, useState } from "react";
+import { ContextMenu as CM, DropdownMenu as DM } from "radix-ui";
+import { useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { ELEMENT_KINDS, SECTION_LABELS, elementKind } from "@/lib/elements";
+import { COPYRIGHT_TEMPLATES, ELEMENT_KINDS, PRESET_LAYOUTS, SECTION_LABELS, elementKind } from "@/lib/elements";
+import { IMPORT_ACCEPT } from "@/lib/import/formats";
 import { orderedElements } from "@/lib/book-model";
 import { themeFor } from "@/lib/themes";
 import { bookFormat, type Chapter, type Section } from "@/lib/types";
@@ -210,12 +217,15 @@ export function ChapterSidebar({
   activeId,
   onSelect,
   onAdd,
+  onImport,
   menu,
 }: {
   ws: Workspace;
   activeId: string | null;
   onSelect: (id: string) => void;
-  onAdd: (kind: string, titles?: string[]) => void;
+  onAdd: (kind: string, titles?: string[], template?: string) => void;
+  /** chapters from a manuscript file, added after the ones already here */
+  onImport?: (file: File) => void;
   menu?: ChapterMenuOps;
 }) {
   const sensors = useSensors(
@@ -230,6 +240,7 @@ export function ChapterSidebar({
   // editors and commenters work inside the chapters; only the author and co-writers shape the book
   const fixed = ws.role !== "owner" && ws.role !== "cowriter";
   const [adding, setAdding] = useState<Section | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   async function onDragEnd(section: Section, e: DragEndEvent) {
     const { active, over } = e;
@@ -293,14 +304,31 @@ export function ChapterSidebar({
       </nav>
       {!fixed && (
         <div className="border-t border-border bg-card p-3 app:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-          <button
-            type="button"
-            onClick={() => onAdd("chapter")}
-            className="flex h-11 w-full items-center justify-center gap-2 bg-primary text-[15px] font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            <Plus className="size-4.5" />
-            Add new chapter
-          </button>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => onAdd("chapter")}
+              className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 bg-primary text-[15px] font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              <Plus className="size-4.5" />
+              Add new chapter
+            </button>
+            <AddMenu onAdd={onAdd} onImport={onImport ? () => fileInput.current?.click() : undefined} onMore={() => setAdding("front")} />
+          </div>
+          {onImport && (
+            <input
+              ref={fileInput}
+              type="file"
+              accept={IMPORT_ACCEPT}
+              hidden
+              aria-hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) onImport(f);
+              }}
+            />
+          )}
           <button type="button" onClick={() => setAdding("front")} className="mt-1.5 block w-full text-center text-xs text-soft underline-offset-2 hover:text-primary hover:underline">
             {ELEMENT_KINDS.length} kinds of page: prologue, map, recipe, glossary… Add one
           </button>
@@ -317,6 +345,67 @@ export function ChapterSidebar({
         }}
       />
     </div>
+  );
+}
+
+/**
+ * The ⋮ beside "Add new chapter": copyright page wordings, the common book pages (prologue, epilogue, dedication…),
+ * a title page, a chapter, a full-page picture, and chapters from a manuscript file.
+ */
+function AddMenu({ onAdd, onImport, onMore }: { onAdd: (kind: string, titles?: string[], template?: string) => void; onImport?: () => void; onMore: () => void }) {
+  const item = (label: string, on: () => void, Icon?: React.ComponentType, hint?: string) => (
+    <DM.Item key={label} className={mItem} onSelect={on} title={hint}>
+      {Icon ? <Icon /> : null}
+      <span className="flex-1">{label}</span>
+    </DM.Item>
+  );
+  const sub = (label: string, Icon: React.ComponentType, children: React.ReactNode) => (
+    <DM.Sub>
+      <DM.SubTrigger className={cn(mItem, "data-[state=open]:bg-muted")}>
+        <Icon />
+        <span className="flex-1">{label}</span>
+        <ChevronRight />
+      </DM.SubTrigger>
+      <DM.Portal>
+        <DM.SubContent className={mPanel} sideOffset={4}>
+          {children}
+        </DM.SubContent>
+      </DM.Portal>
+    </DM.Sub>
+  );
+  return (
+    <DM.Root modal={false}>
+      <DM.Trigger asChild>
+        <button
+          type="button"
+          aria-label="More ways to add a page"
+          title="More ways to add a page"
+          className="grid h-11 w-10 shrink-0 place-items-center bg-primary text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          <EllipsisVertical className="size-4.5" />
+        </button>
+      </DM.Trigger>
+      <DM.Portal>
+        <DM.Content side="top" align="end" sideOffset={6} className={mPanel}>
+          {sub(
+            "Copyright templates",
+            Stamp,
+            COPYRIGHT_TEMPLATES.map((t) => item(t.label, () => onAdd("copyright", ["Copyright"], t.id), undefined, t.hint)),
+          )}
+          {sub(
+            "Preset layouts",
+            LayoutTemplate,
+            PRESET_LAYOUTS.map((p) => item(p.label, () => onAdd(p.kind, [p.label]), undefined, elementKind(p.kind).hint)),
+          )}
+          {item("Title page", () => onAdd("title_page", ["Title page"]), FileText)}
+          {item("Chapter", () => onAdd("chapter"), ScrollText)}
+          {item("Full page image", () => onAdd("full_page_image", ["Full-page image"]), ImageIcon)}
+          {onImport && item("Import chapters", onImport, FileUp, "Add the chapters of a Word, Markdown, EPUB or text file")}
+          <DM.Separator className="-mx-1 my-1 h-px bg-border" />
+          {item(`All ${ELEMENT_KINDS.length} kinds of page…`, onMore, Plus)}
+        </DM.Content>
+      </DM.Portal>
+    </DM.Root>
   );
 }
 

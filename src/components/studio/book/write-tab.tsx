@@ -25,14 +25,14 @@ import { ImagePickerDialog, assetUrl } from "@/components/studio/image-library";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { BackgroundPicker } from "./design-pickers";
 import { BACKGROUNDS } from "@/lib/backgrounds";
-import { createChapter, logWords, refreshBookWordCount, saveChapter } from "@/lib/studio";
+import { createChapter, logWords, refreshBookWordCount, saveChapter, userId } from "@/lib/studio";
 import { elementKind } from "@/lib/elements";
 import { themeFor } from "@/lib/themes";
 import { editorBlockCss } from "@/lib/theme-css";
 import { setEditorBookStyles } from "../editor-extensions";
 import { bookFormat, chapterOptions, type Chapter, type ChapterOptions, type Section } from "@/lib/types";
 import { fmt } from "@/lib/progress";
-import { errorMessage, pb } from "@/lib/pb";
+import { errorMessage, fileUrl, pb } from "@/lib/pb";
 import type { DocNode } from "@/lib/doc/types";
 import { cn } from "@/lib/utils";
 import type { Workspace } from "./workspace";
@@ -188,14 +188,14 @@ export function WriteTab({ ws }: { ws: Workspace }) {
   }
 
   /** adds a section, or one chapter per title (from the AI outline) */
-  async function add(kind: string, titles?: string[]) {
+  async function add(kind: string, titles?: string[], template?: string) {
     await flush();
     const k = elementKind(kind);
     let order = Math.max(-1, ...chapters.filter((c) => c.section === k.section).map((c) => c.order)) + 1;
     let n = chapters.filter((c) => c.kind === "chapter").length + 1;
     try {
       for (const title of titles?.length ? titles : [kind === "chapter" ? `Chapter ${n}` : k.label]) {
-        const created = await ws.track(createChapter(book, { kind, order: order++, title }));
+        const created = await ws.track(createChapter(book, { kind, order: order++, title, template }));
         n++;
         setChapters((all) => [...all, created]);
         setActiveId(created.id);
@@ -203,6 +203,35 @@ export function WriteTab({ ws }: { ws: Workspace }) {
       if (window.matchMedia(APP_QUERY).matches) setShowSidebar(false);
     } catch (e) {
       alert(`Could not add: ${errorMessage(e)}`);
+    }
+  }
+
+  /**
+   * "Import chapters" in the ⋮ menu: the sections of a manuscript file join the book, each in its part of the book
+   * after the pages already there. A title page, copyright page or contents the book already has is not added twice.
+   */
+  async function importChapters(file: File) {
+    await flush();
+    try {
+      const { fileToElements } = await import("@/lib/import/formats");
+      const elements = await fileToElements(file, async (blob, type) => {
+        const rec = await pb()
+          .collection("assets")
+          .create({ owner: userId(), book: book.id, file: new File([blob], `image.${type.split("/")[1]?.replace("+xml", "") || "png"}`, { type }) });
+        return fileUrl(rec, rec.file);
+      });
+      const single = new Set(["title_page", "copyright", "contents"]);
+      const fresh = elements.filter((el) => !(single.has(el.kind) && chapters.some((c) => c.kind === el.kind)));
+      if (!fresh.length) return alert("No chapters were found in that file.");
+      const next: Record<Section, number> = { front: 0, body: 0, back: 0 };
+      for (const s of Object.keys(next) as Section[]) next[s] = Math.max(-1, ...chapters.filter((c) => c.section === s).map((c) => c.order)) + 1;
+      for (const el of fresh) {
+        const created = await ws.track(createChapter(book, { kind: el.kind, title: el.title, order: next[el.section]++, content: el.content }));
+        setChapters((all) => [...all, created]);
+        setActiveId(created.id);
+      }
+    } catch (e) {
+      alert(`Could not import: ${errorMessage(e)}`);
     }
   }
 
@@ -483,7 +512,7 @@ export function WriteTab({ ws }: { ws: Workspace }) {
           </div>
         </div>
         <div className="h-full app:min-h-0 app:flex-1">
-          <ChapterSidebar ws={ws} activeId={activeId} onSelect={select} onAdd={add} menu={menu} />
+          <ChapterSidebar ws={ws} activeId={activeId} onSelect={select} onAdd={add} onImport={structural && !live ? importChapters : undefined} menu={menu} />
         </div>
       </aside>
 

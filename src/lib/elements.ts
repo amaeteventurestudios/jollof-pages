@@ -129,22 +129,95 @@ export interface TemplateContext {
   authorBio?: string;
 }
 
-export function defaultContent(kind: string, ctx: TemplateContext): DocNode {
+/** The copyright page wordings the ⋮ menu beside "Add new chapter" offers. */
+export const COPYRIGHT_TEMPLATES: { id: string; label: string; hint: string }[] = [
+  { id: "simple", label: "Simple copyright", hint: "The notice, all rights reserved, and your ISBNs." },
+  { id: "fiction", label: "General fiction copyright", hint: "Adds the standard \"this is a work of fiction\" disclaimer." },
+  { id: "nonfiction", label: "General nonfiction copyright", hint: "Adds a disclaimer that the book is not professional advice." },
+  { id: "public_domain", label: "Public domain copyright", hint: "For a classic text: the original is free to use, your edition is yours." },
+  { id: "ai_human", label: "AI/Human written copyright", hint: "Says how AI helped and that a person wrote and approved every word." },
+];
+
+const RESERVED =
+  "All rights reserved. No part of this book may be reproduced in any form or by any electronic or mechanical means, including information storage and retrieval systems, without written permission from the author, except for the use of brief quotations in a book review.";
+
+function copyrightText(template: string, ctx: TemplateContext): string {
+  const isbns = [
+    ctx.isbnPaperback ? `ISBN ${ctx.isbnPaperback} (paperback)` : "",
+    ctx.isbnHardcover ? `ISBN ${ctx.isbnHardcover} (hardcover)` : "",
+    ctx.isbnEbook ? `ISBN ${ctx.isbnEbook} (ebook)` : "",
+  ];
+  const notice = `Copyright © ${ctx.year} ${ctx.author}`;
+  const imprint = `Published by ${ctx.imprint}`;
+  const lines: string[] = (() => {
+    switch (template) {
+      case "fiction":
+        return [
+          notice,
+          RESERVED,
+          "This is a work of fiction. Names, characters, businesses, places, events and incidents are either the products of the author's imagination or used in a fictitious manner. Any resemblance to actual persons, living or dead, or actual events is purely coincidental.",
+          ...isbns,
+          imprint,
+          "First edition",
+        ];
+      case "nonfiction":
+        return [
+          notice,
+          RESERVED,
+          "This book is for information only. It is not a substitute for advice from a qualified professional. The author and publisher are not responsible for any loss or harm that comes from using the information in this book. The views expressed are the author's own.",
+          ...isbns,
+          imprint,
+          "First edition",
+        ];
+      case "public_domain":
+        return [
+          `${ctx.title} was first published before copyright protection applied to it, and the original text is in the public domain.`,
+          `This edition, including its design, introduction, notes and any corrections, is copyright © ${ctx.year} ${ctx.author}. All rights in this edition are reserved.`,
+          ...isbns,
+          imprint,
+        ];
+      case "ai_human":
+        return [
+          notice,
+          RESERVED,
+          "This book was written by a human author with help from AI writing tools. The author planned the story, directed every draft, and reviewed, edited and approved every word. All characters, events and ideas are the author's own creative choices.",
+          "This is a work of fiction. Any resemblance to actual persons, living or dead, or actual events is purely coincidental.",
+          ...isbns,
+          imprint,
+          "First edition",
+        ];
+      default:
+        return [notice, RESERVED, ...isbns, imprint, "First edition"];
+    }
+  })();
+  return lines.filter(Boolean).join("\n\n");
+}
+
+/**
+ * The quick list under "Preset layouts" in the ⋮ menu: the pages most books use, in the order they sit in a book.
+ * Prologue and epilogue go in the body without a chapter number.
+ */
+export const PRESET_LAYOUTS: { kind: string; label: string }[] = [
+  { kind: "praise", label: "Blurbs" },
+  { kind: "dedication", label: "Dedication" },
+  { kind: "epigraph", label: "Epigraph" },
+  { kind: "foreword", label: "Foreword" },
+  { kind: "preface", label: "Preface" },
+  { kind: "introduction", label: "Introduction" },
+  { kind: "prologue", label: "Prologue" },
+  { kind: "epilogue", label: "Epilogue" },
+  { kind: "afterword", label: "Afterword" },
+  { kind: "acknowledgments", label: "Acknowledgements" },
+  { kind: "about_author", label: "About the author" },
+  { kind: "also_by", label: "Also by" },
+  { kind: "poem", label: "Poetry" },
+];
+
+/** A new page's starting words. `template` picks a copyright wording (COPYRIGHT_TEMPLATES); "simple" when missing. */
+export function defaultContent(kind: string, ctx: TemplateContext, template?: string): DocNode {
   switch (kind) {
     case "copyright":
-      return paragraphsToDoc(
-        [
-          `Copyright © ${ctx.year} ${ctx.author}`,
-          "All rights reserved. No part of this book may be reproduced in any form or by any electronic or mechanical means, including information storage and retrieval systems, without written permission from the author, except for the use of brief quotations in a book review.",
-          ctx.isbnPaperback ? `ISBN ${ctx.isbnPaperback} (paperback)` : "",
-          ctx.isbnHardcover ? `ISBN ${ctx.isbnHardcover} (hardcover)` : "",
-          ctx.isbnEbook ? `ISBN ${ctx.isbnEbook} (ebook)` : "",
-          `Published by ${ctx.imprint}`,
-          "First edition",
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-      );
+      return paragraphsToDoc(copyrightText(template ?? "simple", ctx));
     case "about_author":
       return paragraphsToDoc(ctx.authorBio || `${ctx.author} writes about …`);
     case "review_request":

@@ -150,7 +150,7 @@ export async function createBook(input: { title: string; subtitle?: string; auth
   return book;
 }
 
-export async function createChapter(book: Book, o: { kind: string; title?: string; order: number; content?: DocNode; authorBio?: string; authorName?: string }): Promise<Chapter> {
+export async function createChapter(book: Book, o: { kind: string; title?: string; order: number; content?: DocNode; authorBio?: string; authorName?: string; template?: string }): Promise<Chapter> {
   const kind = elementKind(o.kind);
   const content =
     o.content ??
@@ -163,7 +163,7 @@ export async function createChapter(book: Book, o: { kind: string; title?: strin
       isbnPaperback: book.isbn_paperback,
       isbnHardcover: book.isbn_hardcover,
       authorBio: o.authorBio ?? book.expand?.author?.bio,
-    });
+    }, o.template);
   return pb()
     .collection("chapters")
     .create<Chapter>({
